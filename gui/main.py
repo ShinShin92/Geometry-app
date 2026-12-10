@@ -1,79 +1,133 @@
 """
-Geometry App — PyQt6 GUI
-Dark professional workspace with Cartesian canvas and collapsible right sidebar.
+Geometry App — KivyMD 2.0 GUI
+Dark professional workspace: Cartesian canvas + collapsible right sidebar.
 Run: py gui/main.py
 """
 
-import sys
 import math
-from PyQt6.QtWidgets import (
-    QApplication, QMainWindow, QWidget, QHBoxLayout, QVBoxLayout,
-    QPushButton, QLabel, QFrame, QScrollArea, QSizePolicy,
-    QToolButton, QButtonGroup, QStatusBar, QSplitter,
+from kivy.config import Config
+Config.set("graphics", "width",  "1280")
+Config.set("graphics", "height", "800")
+Config.set("graphics", "minimum_width",  "640")
+Config.set("graphics", "minimum_height", "480")
+Config.set("input", "mouse", "mouse,disable_multitouch")
+
+from kivy.app import App
+from kivy.uix.widget import Widget
+from kivy.uix.boxlayout import BoxLayout
+from kivy.uix.scrollview import ScrollView
+from kivy.uix.label import Label
+from kivy.uix.button import Button
+from kivy.uix.togglebutton import ToggleButton
+from kivy.uix.floatlayout import FloatLayout
+from kivy.graphics import (
+    Color, Line, Ellipse, Rectangle, Triangle,
 )
-from PyQt6.QtCore import (
-    Qt, QPointF, QRectF, QSize, pyqtSignal, QPropertyAnimation,
-    QEasingCurve, QTimer,
+from kivy.graphics.context_instructions import PushMatrix, PopMatrix, Rotate, Translate
+from kivy.core.window import Window
+from kivy.metrics import dp
+from kivy.clock import Clock
+from kivy.animation import Animation
+from kivy.properties import (
+    BooleanProperty, NumericProperty, StringProperty, ObjectProperty,
 )
-from PyQt6.QtGui import (
-    QPainter, QPen, QColor, QBrush, QFont, QPainterPath,
-    QWheelEvent, QMouseEvent, QKeyEvent, QIcon, QPixmap,
-    QFontMetrics, QCursor, QTransform,
-)
+from kivymd.app import MDApp
+from kivymd.uix.button import MDIconButton, MDFlatButton
+from kivymd.uix.tooltip import MDTooltip
+from kivymd.uix.label import MDLabel
+from kivymd.uix.boxlayout import MDBoxLayout
+from kivymd.uix.scrollview import MDScrollView
 
 # ── Palette ───────────────────────────────────────────────────────────
-BG       = "#101114"
-SURFACE  = "#181A1F"
-ELEVATED = "#20232A"
-ACCENT   = "#FF8A24"
-ACCENT_H = "#FFA64D"
-TEXT     = "#F2F2F2"
-MUTED    = "#9297A1"
-BORDER   = "#30333B"
+def _rgb(h):
+    h = h.lstrip("#")
+    r, g, b = int(h[0:2], 16), int(h[2:4], 16), int(h[4:6], 16)
+    return r / 255, g / 255, b / 255
 
-# ── SVG-style icon paths (24×24 viewBox) drawn with QPainterPath) ─────
-# We draw icons inline using QPainter for zero external dependencies.
+BG        = _rgb("101114")
+SURFACE   = _rgb("181A1F")
+ELEVATED  = _rgb("20232A")
+ACCENT    = _rgb("FF8A24")
+ACCENT_H  = _rgb("FFA64D")
+TEXT      = _rgb("F2F2F2")
+MUTED     = _rgb("9297A1")
+BORDER    = _rgb("30333B")
+GRID_MIN  = _rgb("2A2D36")
+GRID_MAJ  = _rgb("454B58")
 
-def _hex(c):
-    return QColor(c)
+# ── Tool catalog ─────────────────────────────────────────────────────
+TOOL_GROUPS = [
+    ("Geometry", "draw", [
+        ("select",      "cursor-default",          "Select",        "V", False),
+        ("point",       "circle-small",            "Point",         "P", True),
+        ("line",        "slash-forward",           "Line",          "L", True),
+        ("segment",     "minus",                   "Segment",       "S", True),
+        ("ray",         "ray-start-arrow",         "Ray",           "R", True),
+        ("circle",      "circle-outline",          "Circle",        "C", True),
+        ("polygon",     "hexagon-outline",         "Polygon",       "N", True),
+    ]),
+    ("Drawing Tools", "pencil", [
+        ("pan",         "hand-right-outline",      "Pan",           "H", False),
+        ("midpoint",    "middleware-outline",       "Midpoint",      "",  True),
+        ("intersect",   "set-center",              "Intersection",  "",  True),
+        ("perp",        "angle-right",             "Perpendicular", "",  True),
+        ("parallel",    "equal",                   "Parallel",      "",  True),
+    ]),
+    ("Transformations", "rotate-3d-variant", [
+        ("translate",   "arrow-right",             "Translate",     "",  True),
+        ("rotate",      "rotate-right",            "Rotate",        "",  True),
+        ("reflect",     "reflect-horizontal",      "Reflect",       "",  True),
+        ("scale_t",     "arrow-expand-all",        "Scale",         "",  True),
+    ]),
+    ("Measurements", "ruler", [
+        ("distance",    "arrow-left-right",        "Distance",      "",  True),
+        ("angle",       "angle-acute",             "Angle",         "",  True),
+        ("area",        "rectangle-outline",       "Area",          "",  True),
+        ("coords",      "crosshairs-gps",          "Coordinates",   "K", False),
+    ]),
+]
+
+PENDING_TOOLS = {
+    "point","line","segment","ray","circle","polygon",
+    "midpoint","intersect","perp","parallel",
+    "translate","rotate","reflect","scale_t",
+    "distance","angle","area",
+}
 
 
 # ══════════════════════════════════════════════════════════════════════
 #  Cartesian Canvas
 # ══════════════════════════════════════════════════════════════════════
-class Canvas(QWidget):
-    pointer_moved = pyqtSignal(float, float)   # world x, y
-
+class CartesianCanvas(Widget):
     BASE_SCALE = 48.0
     MIN_SCALE  = 2.0
     MAX_SCALE  = 480.0
 
-    def __init__(self, parent=None):
-        super().__init__(parent)
-        self.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
-        self.setMouseTracking(True)
-        self.setCursor(Qt.CursorShape.CrossCursor)
+    pointer_x = NumericProperty(0)
+    pointer_y = NumericProperty(0)
 
-        self._scale = self.BASE_SCALE   # px per world unit
-        self._ox = 0.0                  # origin x in screen px
-        self._oy = 0.0                  # origin y in screen px
+    def __init__(self, **kw):
+        super().__init__(**kw)
+        self._scale = self.BASE_SCALE
+        self._ox    = 0.0
+        self._oy    = 0.0
         self._origin_set = False
-        self._pan_start = None          # QPointF when panning
-        self._show_grid = True
-        self._show_axes = True
-
-        # undo / redo stack (view snapshots)
-        self._past = []
+        self._pan_touch  = None
+        self._pan_last   = None
+        self._show_grid  = True
+        self._show_axes  = True
+        self._past   = []
         self._future = []
-        self._gesture_before = None
+
+        self.bind(size=self._on_size, pos=self._on_size)
 
     # ── view helpers ────────────────────────────────────────────────
     def _snap(self):
         return (self._scale, self._ox, self._oy,
                 self._show_grid, self._show_axes)
 
-    def _apply(self, snap):
-        self._scale, self._ox, self._oy, self._show_grid, self._show_axes = snap
+    def _apply(self, s):
+        self._scale, self._ox, self._oy, self._show_grid, self._show_axes = s
 
     def _commit(self, before):
         if before and before != self._snap():
@@ -89,21 +143,21 @@ class Canvas(QWidget):
         if not self._past: return
         self._future.append(self._snap())
         self._apply(self._past.pop())
-        self.update()
+        self._redraw()
 
     def redo(self):
         if not self._future: return
         self._past.append(self._snap())
         self._apply(self._future.pop())
-        self.update()
+        self._redraw()
 
-    def _world_to_screen(self, wx, wy):
-        return QPointF(self._ox + wx * self._scale,
-                       self._oy - wy * self._scale)
+    def _w2s(self, wx, wy):
+        return (self._ox + wx * self._scale,
+                self._oy + wy * self._scale)
 
-    def _screen_to_world(self, sx, sy):
+    def _s2w(self, sx, sy):
         return ((sx - self._ox) / self._scale,
-                (self._oy - sy) / self._scale)
+                (sy - self._oy) / self._scale)
 
     def _grid_step(self):
         raw = 40.0 / max(self._scale, 1e-6)
@@ -113,825 +167,757 @@ class Canvas(QWidget):
         nice = 10 if m > 5 else (5 if m > 2 else (2 if m > 1 else 1))
         return nice * base
 
-    def _clamp_scale(self, s):
+    def _clamp(self, s):
         return max(self.MIN_SCALE, min(self.MAX_SCALE, s))
 
     # ── public controls ─────────────────────────────────────────────
-    def center_origin(self):
-        self._ox = self.width()  / 2.0
-        self._oy = self.height() / 2.0
-        self._origin_set = True
-        self.update()
+    def _on_size(self, *_):
+        if not self._origin_set and self.width > 1 and self.height > 1:
+            self._ox = self.x + self.width  / 2.0
+            self._oy = self.y + self.height / 2.0
+            self._origin_set = True
+        self._redraw()
+
+    def toggle_grid(self):
+        b = self._snap()
+        self._show_grid = not self._show_grid
+        self._commit(b); self._redraw()
+
+    def toggle_axes(self):
+        b = self._snap()
+        self._show_axes = not self._show_axes
+        self._commit(b); self._redraw()
 
     def zoom_at(self, sx, sy, factor):
-        before = self._snap()
-        wx, wy = self._screen_to_world(sx, sy)
-        self._scale = self._clamp_scale(self._scale * factor)
+        b = self._snap()
+        wx, wy = self._s2w(sx, sy)
+        self._scale = self._clamp(self._scale * factor)
         self._ox = sx - wx * self._scale
-        self._oy = sy + wy * self._scale
-        self._commit(before)
-        self.update()
+        self._oy = sy - wy * self._scale
+        self._commit(b); self._redraw()
 
     def zoom_center(self, factor):
-        self.zoom_at(self.width() / 2, self.height() / 2, factor)
+        self.zoom_at(
+            self.x + self.width  / 2,
+            self.y + self.height / 2,
+            factor,
+        )
 
     def pan_by(self, dx, dy):
         self._ox += dx
         self._oy += dy
-        self.update()
+        self._redraw()
 
     def reset_view(self):
-        before = self._snap()
+        b = self._snap()
         self._scale = self.BASE_SCALE
-        self._ox = self.width()  / 2.0
-        self._oy = self.height() / 2.0
-        self._commit(before)
-        self.update()
-
-    def toggle_grid(self):
-        before = self._snap()
-        self._show_grid = not self._show_grid
-        self._commit(before)
-        self.update()
-
-    def toggle_axes(self):
-        before = self._snap()
-        self._show_axes = not self._show_axes
-        self._commit(before)
-        self.update()
+        self._ox = self.x + self.width  / 2.0
+        self._oy = self.y + self.height / 2.0
+        self._commit(b); self._redraw()
 
     def show_grid(self): return self._show_grid
     def show_axes(self): return self._show_axes
     def scale(self):     return self._scale
 
-    # ── events ──────────────────────────────────────────────────────
-    def resizeEvent(self, event):
-        if not self._origin_set:
-            self.center_origin()
-        super().resizeEvent(event)
+    # ── touch ────────────────────────────────────────────────────────
+    def on_touch_down(self, touch):
+        if not self.collide_point(*touch.pos): return False
+        touch.grab(self)
+        self._pan_touch = touch.uid
+        self._pan_last  = touch.pos
+        return True
 
-    def wheelEvent(self, event: QWheelEvent):
-        delta = event.angleDelta().y()
-        factor = 1.12 if delta > 0 else 1 / 1.12
-        pos = event.position()
-        self.zoom_at(pos.x(), pos.y(), factor)
-
-    def mousePressEvent(self, event: QMouseEvent):
-        if event.button() in (Qt.MouseButton.LeftButton,
-                              Qt.MouseButton.MiddleButton):
-            self._pan_start = event.position()
-            self.setCursor(Qt.CursorShape.ClosedHandCursor)
-        super().mousePressEvent(event)
-
-    def mouseMoveEvent(self, event: QMouseEvent):
-        pos = event.position()
-        if self._pan_start is not None:
-            dx = pos.x() - self._pan_start.x()
-            dy = pos.y() - self._pan_start.y()
+    def on_touch_move(self, touch):
+        if touch.grab_current is not self: return False
+        if touch.uid == self._pan_touch and self._pan_last:
+            dx = touch.x - self._pan_last[0]
+            dy = touch.y - self._pan_last[1]
             self.pan_by(dx, dy)
-            self._pan_start = pos
-        wx, wy = self._screen_to_world(pos.x(), pos.y())
-        self.pointer_moved.emit(wx, wy)
-        super().mouseMoveEvent(event)
+            self._pan_last = touch.pos
+            wx, wy = self._s2w(touch.x, touch.y)
+            self.pointer_x = wx
+            self.pointer_y = wy
+        return True
 
-    def mouseReleaseEvent(self, event: QMouseEvent):
-        if event.button() in (Qt.MouseButton.LeftButton,
-                              Qt.MouseButton.MiddleButton):
-            self._pan_start = None
-            self.setCursor(Qt.CursorShape.CrossCursor)
-        super().mouseReleaseEvent(event)
+    def on_touch_up(self, touch):
+        if touch.grab_current is not self: return False
+        touch.ungrab(self)
+        self._pan_touch = None
+        self._pan_last  = None
+        # scroll wheel zoom
+        if hasattr(touch, "button"):
+            if touch.button == "scrollup":
+                self.zoom_at(touch.x, touch.y, 1.12)
+            elif touch.button == "scrolldown":
+                self.zoom_at(touch.x, touch.y, 1 / 1.12)
+        return True
 
-    def mouseDoubleClickEvent(self, event: QMouseEvent):
-        pos = event.position()
-        before = self._snap()
-        self._ox += self.width()  / 2 - pos.x()
-        self._oy += self.height() / 2 - pos.y()
-        self._commit(before)
-        self.update()
-
-    def keyPressEvent(self, event: QKeyEvent):
-        step = 120 if event.modifiers() & Qt.KeyboardModifier.ShiftModifier else 48
-        k = event.key()
-        if k == Qt.Key.Key_Left:  self.pan_by( step, 0)
-        elif k == Qt.Key.Key_Right: self.pan_by(-step, 0)
-        elif k == Qt.Key.Key_Up:    self.pan_by(0,  step)
-        elif k == Qt.Key.Key_Down:  self.pan_by(0, -step)
-        elif k == Qt.Key.Key_Home:  self.reset_view()
-        else: super().keyPressEvent(event)
-
-    # ── paint ────────────────────────────────────────────────────────
-    def paintEvent(self, event):
-        p = QPainter(self)
-        p.setRenderHint(QPainter.RenderHint.Antialiasing, False)
-        w, h = self.width(), self.height()
-
-        # background
-        p.fillRect(0, 0, w, h, _hex(BG))
-
-        step    = self._grid_step()
-        major_n = 5
-        px_step = step * self._scale
-
-        x0w, _ = self._screen_to_world(0, 0)
-        x1w, _ = self._screen_to_world(w, 0)
-        _, y0w  = self._screen_to_world(0, 0)
-        _, y1w  = self._screen_to_world(0, h)
-
-        i_start = math.floor(min(x0w, x1w) / step) - 1
-        i_end   = math.ceil( max(x0w, x1w) / step) + 1
-        j_start = math.floor(min(y0w, y1w) / step) - 1
-        j_end   = math.ceil( max(y0w, y1w) / step) + 1
-
-        def is_major(idx):
-            return ((idx % major_n) + major_n) % major_n == 0
-
-        if self._show_grid:
-            # minor lines
-            p.setPen(QPen(_hex("#2A2D36"), 1))
-            for i in range(i_start, i_end + 1):
-                if is_major(i): continue
-                sx = round(self._ox + i * step * self._scale) + 0.5
-                p.drawLine(int(sx), 0, int(sx), h)
-            for j in range(j_start, j_end + 1):
-                if is_major(j): continue
-                sy = round(self._oy - j * step * self._scale) + 0.5
-                p.drawLine(0, int(sy), w, int(sy))
-
-            # major lines
-            p.setPen(QPen(_hex("#454B58"), 1))
-            for i in range(i_start, i_end + 1):
-                if not is_major(i): continue
-                if self._show_axes and i == 0: continue
-                sx = round(self._ox + i * step * self._scale) + 0.5
-                p.drawLine(int(sx), 0, int(sx), h)
-            for j in range(j_start, j_end + 1):
-                if not is_major(j): continue
-                if self._show_axes and j == 0: continue
-                sy = round(self._oy - j * step * self._scale) + 0.5
-                p.drawLine(0, int(sy), w, int(sy))
-
-        if self._show_axes:
-            pen = QPen(_hex(ACCENT), 1.5)
-            p.setPen(pen)
-            p.setRenderHint(QPainter.RenderHint.Antialiasing, True)
-
-            # X axis
-            y_axis = round(self._oy) + 0.5
-            if -1 <= y_axis <= h + 1:
-                p.drawLine(0, int(y_axis), w, int(y_axis))
-            # Y axis
-            x_axis = round(self._ox) + 0.5
-            if -1 <= x_axis <= w + 1:
-                p.drawLine(int(x_axis), 0, int(x_axis), h)
-
-            # arrows
-            p.setBrush(QBrush(_hex(ACCENT)))
-            self._draw_arrow(p, w - 10, self._oy, 0)
-            self._draw_arrow(p, self._ox, 10, -math.pi / 2)
-
-            # axis labels
-            font = QFont("Segoe UI", 10)
-            p.setFont(font)
-            p.setPen(_hex(ACCENT))
-            x_label_y = max(14, min(h - 6, self._oy - 6))
-            p.drawText(w - 20, int(x_label_y), "X")
-            y_label_x = max(6, min(w - 16, self._ox + 6))
-            p.drawText(int(y_label_x), 18, "Y")
-
-            # origin dot + label
-            if 18 < self._ox < w - 8 and 8 < self._oy < h - 18:
-                p.setBrush(QBrush(_hex(ACCENT)))
-                p.setPen(Qt.PenStyle.NoPen)
-                p.drawEllipse(QPointF(self._ox, self._oy), 3.2, 3.2)
-                p.setPen(_hex(MUTED))
-                p.setFont(QFont("Segoe UI", 10))
-                p.drawText(int(self._ox) - 20, int(self._oy) + 16, "0")
-
-            # tick labels
-            if px_step * major_n >= 56:
-                p.setFont(QFont("Segoe UI", 10))
-                p.setPen(_hex(MUTED))
-                for i in range(i_start, i_end + 1):
-                    if not is_major(i) or i == 0: continue
-                    world_x = i * step
-                    sx = self._ox + world_x * self._scale
-                    if sx < 28 or sx > w - 28: continue
-                    sy = max(4, min(h - 16, self._oy + 6))
-                    label = self._fmt_tick(world_x)
-                    fm = QFontMetrics(p.font())
-                    tw = fm.horizontalAdvance(label)
-                    p.drawText(int(sx - tw / 2), int(sy + 12), label)
-                for j in range(j_start, j_end + 1):
-                    if not is_major(j) or j == 0: continue
-                    world_y = j * step
-                    sy = self._oy - world_y * self._scale
-                    if sy < 16 or sy > h - 16: continue
-                    sx = max(6, min(w - 8, self._ox - 6))
-                    label = self._fmt_tick(world_y)
-                    fm = QFontMetrics(p.font())
-                    tw = fm.horizontalAdvance(label)
-                    p.drawText(int(sx - tw - 2), int(sy + 4), label)
-
-        p.end()
-
-    def _draw_arrow(self, p, x, y, angle):
-        p.save()
-        p.translate(x, y)
-        p.rotate(math.degrees(angle))
-        path = QPainterPath()
-        path.moveTo(0, 0)
-        path.lineTo(-8, -3.4)
-        path.lineTo(-8,  3.4)
-        path.closeSubpath()
-        p.setPen(Qt.PenStyle.NoPen)
-        p.setBrush(QBrush(_hex(ACCENT)))
-        p.drawPath(path)
-        p.restore()
-
-    @staticmethod
-    def _fmt_tick(value):
-        r = round(value * 1000) / 1000
+    # ── draw ─────────────────────────────────────────────────────────
+    def _fmt_tick(self, v):
+        r = round(v * 1000) / 1000
         if r == 0: return "0"
         if abs(r) >= 1000: return str(int(r))
         if r == int(r): return str(int(r))
         return str(r)
 
+    def _redraw(self, *_):
+        self.canvas.clear()
+        w, h = self.width, self.height
+        x0, y0 = self.x, self.y
+
+        step    = self._grid_step()
+        major_n = 5
+        px_step = step * self._scale
+
+        def is_major(i):
+            return ((i % major_n) + major_n) % major_n == 0
+
+        # world bounds
+        wl, _  = self._s2w(x0, y0)
+        wr, _  = self._s2w(x0 + w, y0)
+        _, wb  = self._s2w(x0, y0)
+        _, wt  = self._s2w(x0, y0 + h)
+
+        i_start = math.floor(min(wl, wr) / step) - 1
+        i_end   = math.ceil( max(wl, wr) / step) + 1
+        j_start = math.floor(min(wb, wt) / step) - 1
+        j_end   = math.ceil( max(wb, wt) / step) + 1
+
+        with self.canvas:
+            # background
+            Color(*BG, 1)
+            Rectangle(pos=(x0, y0), size=(w, h))
+
+            if self._show_grid:
+                # minor vertical
+                Color(*GRID_MIN, 1)
+                for i in range(i_start, i_end + 1):
+                    if is_major(i): continue
+                    sx = self._ox + i * step * self._scale
+                    if sx < x0 or sx > x0 + w: continue
+                    Line(points=[sx, y0, sx, y0 + h], width=0.8)
+
+                # minor horizontal
+                for j in range(j_start, j_end + 1):
+                    if is_major(j): continue
+                    sy = self._oy + j * step * self._scale
+                    if sy < y0 or sy > y0 + h: continue
+                    Line(points=[x0, sy, x0 + w, sy], width=0.8)
+
+                # major vertical
+                Color(*GRID_MAJ, 1)
+                for i in range(i_start, i_end + 1):
+                    if not is_major(i): continue
+                    if self._show_axes and i == 0: continue
+                    sx = self._ox + i * step * self._scale
+                    if sx < x0 or sx > x0 + w: continue
+                    Line(points=[sx, y0, sx, y0 + h], width=0.9)
+
+                # major horizontal
+                for j in range(j_start, j_end + 1):
+                    if not is_major(j): continue
+                    if self._show_axes and j == 0: continue
+                    sy = self._oy + j * step * self._scale
+                    if sy < y0 or sy > y0 + h: continue
+                    Line(points=[x0, sy, x0 + w, sy], width=0.9)
+
+            if self._show_axes:
+                Color(*ACCENT, 1)
+                # X axis (horizontal)
+                sy_axis = self._oy
+                if y0 <= sy_axis <= y0 + h:
+                    Line(points=[x0, sy_axis, x0 + w, sy_axis], width=1.4)
+                # Y axis (vertical)
+                sx_axis = self._ox
+                if x0 <= sx_axis <= x0 + w:
+                    Line(points=[sx_axis, y0, sx_axis, y0 + h], width=1.4)
+
+                # arrow right (X+)
+                ax = x0 + w - dp(10)
+                ay = self._oy
+                Line(points=[ax, ay,
+                              ax - dp(8), ay - dp(3.4),
+                              ax - dp(8), ay + dp(3.4),
+                              ax, ay], width=1)
+
+                # arrow up (Y+)
+                bx = self._ox
+                by = y0 + h - dp(10)
+                Line(points=[bx, by,
+                              bx - dp(3.4), by - dp(8),
+                              bx + dp(3.4), by - dp(8),
+                              bx, by], width=1)
+
+                # origin dot
+                ox, oy = self._ox, self._oy
+                if x0 + 18 < ox < x0 + w - 8 and y0 + 8 < oy < y0 + h - 18:
+                    Color(*ACCENT, 1)
+                    r = dp(3.5)
+                    Ellipse(pos=(ox - r, oy - r), size=(r * 2, r * 2))
+
+    def _redraw_schedule(self, *_):
+        Clock.schedule_once(lambda dt: self._redraw(), 0)
+
 
 # ══════════════════════════════════════════════════════════════════════
-#  Icon button (text label used as icon for zero-dependency icons)
+#  Toolbar button
 # ══════════════════════════════════════════════════════════════════════
-ICON_CHARS = {
-    "hamburger": "☰",
-    "undo":      "↩",
-    "redo":      "↪",
-    "zoom_in":   "⊕",
-    "zoom_out":  "⊖",
-    "reset":     "⌖",
-    "grid":      "⊞",
-    "axes":      "⊥",
-    "select":    "↖",
-    "point":     "·",
-    "line":      "⟋",
-    "segment":   "—",
-    "ray":       "→",
-    "circle":    "○",
-    "polygon":   "⬡",
-    "pan":       "✥",
-    "midpoint":  "⊿",
-    "intersect": "✕",
-    "perp":      "⊾",
-    "parallel":  "⫿",
-    "translate": "⇒",
-    "rotate":    "↻",
-    "reflect":   "⇔",
-    "scale_t":   "⤡",
-    "distance":  "↔",
-    "angle":     "∠",
-    "area":      "▭",
-    "coords":    "⊕",
-    "gear":      "⚙",
-    "snap":      "⊹",
-    "lang":      "⌨",
-}
+class ToolbarBtn(MDIconButton):
+    def __init__(self, icon, tooltip="", toggle=False, **kw):
+        super().__init__(**kw)
+        self.icon        = icon
+        self.tooltip_text = tooltip
+        self._toggle     = toggle
+        self._active     = False
+        self.size_hint   = (None, None)
+        self.size        = (dp(34), dp(34))
+        self.theme_icon_color = "Custom"
+        self.icon_color  = list(MUTED) + [1]
+        self.md_bg_color = [0, 0, 0, 0]
+        self.radius      = [dp(4)]
 
-
-class IconButton(QToolButton):
-    def __init__(self, icon_key, tooltip="", checkable=False, parent=None):
-        super().__init__(parent)
-        self.setText(ICON_CHARS.get(icon_key, "?"))
-        self.setToolTip(tooltip)
-        self.setCheckable(checkable)
-        self.setFixedSize(QSize(30, 30))
-        self.setCursor(Qt.CursorShape.PointingHandCursor)
-        self._apply_style(False)
-        if checkable:
-            self.toggled.connect(lambda checked: self._apply_style(checked))
-
-    def _apply_style(self, checked):
-        if checked:
-            bg = "rgba(255,138,36,0.16)"
-            color = ACCENT
+    def set_active(self, v):
+        self._active = v
+        if v:
+            self.icon_color  = list(ACCENT) + [1]
+            self.md_bg_color = list(ACCENT) + [0.16]
         else:
-            bg = "transparent"
-            color = MUTED
-        self.setStyleSheet(f"""
-            QToolButton {{
-                background: {bg};
-                color: {color};
-                border: none;
-                border-radius: 4px;
-                font-size: 15px;
-                padding: 0;
-            }}
-            QToolButton:hover {{
-                background: {ELEVATED};
-                color: {ACCENT_H};
-            }}
-            QToolButton:disabled {{
-                color: #444;
-                background: transparent;
-            }}
-        """)
+            self.icon_color  = list(MUTED) + [1]
+            self.md_bg_color = [0, 0, 0, 0]
+
+    def on_enter(self, *_):
+        self.icon_color = list(ACCENT_H) + [1]
+
+    def on_leave(self, *_):
+        c = ACCENT if self._active else MUTED
+        self.icon_color = list(c) + [1]
 
 
 # ══════════════════════════════════════════════════════════════════════
-#  Top Toolbar
+#  Top Toolbar widget
 # ══════════════════════════════════════════════════════════════════════
-class Toolbar(QWidget):
-    def __init__(self, canvas: Canvas, sidebar, parent=None):
-        super().__init__(parent)
-        self._canvas = canvas
-        self._sidebar = sidebar
-        self.setFixedHeight(42)
-        self.setStyleSheet(f"background:{SURFACE}; border-bottom:1px solid {BORDER};")
+class TopToolbar(MDBoxLayout):
+    def __init__(self, canvas_widget, **kw):
+        super().__init__(**kw)
+        self._canvas = canvas_widget
+        self.orientation = "horizontal"
+        self.size_hint_y = None
+        self.height = dp(44)
+        self.padding = [dp(10), 0, dp(10), 0]
+        self.spacing = dp(4)
+        self.md_bg_color = list(SURFACE) + [1]
 
-        layout = QHBoxLayout(self)
-        layout.setContentsMargins(10, 0, 10, 0)
-        layout.setSpacing(4)
+        # border bottom drawn via canvas
+        with self.canvas.after:
+            Color(*BORDER, 1)
+            self._border_line = Line(
+                points=[0, 0, 0, 0], width=1,
+            )
+        self.bind(pos=self._update_border, size=self._update_border)
 
         # Brand
-        brand = QLabel("◈  Geometry")
-        brand.setStyleSheet(f"color:{TEXT}; font-size:14px; font-weight:700; "
-                            f"letter-spacing:1px;")
-        layout.addWidget(brand)
-
-        self._sep(layout)
+        brand = MDLabel(
+            text="◈  Geometry",
+            size_hint=(None, 1),
+            width=dp(120),
+            font_style="Body1",
+            bold=True,
+            theme_text_color="Custom",
+            text_color=list(TEXT) + [1],
+        )
+        self.add_widget(brand)
+        self._sep()
 
         # Undo / Redo
-        self._undo_btn = IconButton("undo", "Undo  (Ctrl+Z)")
-        self._redo_btn = IconButton("redo", "Redo  (Ctrl+Y)")
-        self._undo_btn.clicked.connect(canvas.undo)
-        self._redo_btn.clicked.connect(canvas.redo)
-        layout.addWidget(self._undo_btn)
-        layout.addWidget(self._redo_btn)
-
-        self._sep(layout)
+        self._undo = ToolbarBtn("undo", "Undo (Ctrl+Z)")
+        self._redo = ToolbarBtn("redo", "Redo (Ctrl+Y)")
+        self._undo.bind(on_release=lambda _: canvas_widget.undo())
+        self._redo.bind(on_release=lambda _: canvas_widget.redo())
+        self.add_widget(self._undo)
+        self.add_widget(self._redo)
+        self._sep()
 
         # Zoom
-        self._zoom_out_btn = IconButton("zoom_out", "Zoom Out  (Ctrl+-)")
-        self._zoom_label = QPushButton("100%")
-        self._zoom_label.setFixedSize(52, 28)
-        self._zoom_label.setToolTip("Reset view  (Ctrl+0)")
-        self._zoom_label.setCursor(Qt.CursorShape.PointingHandCursor)
-        self._zoom_label.setStyleSheet(f"""
-            QPushButton {{
-                background: transparent; color: {MUTED};
-                border: none; border-radius: 4px;
-                font-size: 12px; font-variant-numeric: tabular-nums;
-            }}
-            QPushButton:hover {{ background: {ELEVATED}; color: {ACCENT_H}; }}
-        """)
-        self._zoom_in_btn  = IconButton("zoom_in",  "Zoom In   (Ctrl++)")
-        self._reset_btn    = IconButton("reset",    "Reset view (Ctrl+0)")
+        self._zoom_out = ToolbarBtn("magnify-minus-outline", "Zoom Out (Ctrl+-)")
+        self._zoom_out.bind(on_release=lambda _: canvas_widget.zoom_center(1 / 1.2))
+        self.add_widget(self._zoom_out)
 
-        self._zoom_out_btn.clicked.connect(lambda: canvas.zoom_center(1 / 1.2))
-        self._zoom_in_btn.clicked.connect( lambda: canvas.zoom_center(1.2))
-        self._zoom_label.clicked.connect(canvas.reset_view)
-        self._reset_btn.clicked.connect(canvas.reset_view)
+        self._zoom_lbl = Button(
+            text="100%",
+            size_hint=(None, None),
+            size=(dp(52), dp(30)),
+            background_normal="",
+            background_color=(*ELEVATED, 0),
+            color=(*MUTED, 1),
+            font_size=sp(12),
+        )
+        self._zoom_lbl.bind(on_release=lambda _: canvas_widget.reset_view())
+        self.add_widget(self._zoom_lbl)
 
-        layout.addWidget(self._zoom_out_btn)
-        layout.addWidget(self._zoom_label)
-        layout.addWidget(self._zoom_in_btn)
-        layout.addWidget(self._reset_btn)
+        self._zoom_in = ToolbarBtn("magnify-plus-outline", "Zoom In (Ctrl++)")
+        self._zoom_in.bind(on_release=lambda _: canvas_widget.zoom_center(1.2))
+        self.add_widget(self._zoom_in)
 
-        self._sep(layout)
+        self._reset = ToolbarBtn("fit-to-screen-outline", "Reset view (Ctrl+0)")
+        self._reset.bind(on_release=lambda _: canvas_widget.reset_view())
+        self.add_widget(self._reset)
+        self._sep()
 
-        # Grid / Axes toggles
-        self._grid_btn = IconButton("grid", "Toggle grid  (G)", checkable=True)
-        self._axes_btn = IconButton("axes", "Toggle axes  (A)", checkable=True)
-        self._grid_btn.setChecked(True)
-        self._axes_btn.setChecked(True)
-        self._grid_btn.toggled.connect(lambda _: canvas.toggle_grid())
-        self._axes_btn.toggled.connect(lambda _: canvas.toggle_axes())
-        layout.addWidget(self._grid_btn)
-        layout.addWidget(self._axes_btn)
+        # Grid / Axes
+        self._grid_btn = ToolbarBtn("grid", "Toggle grid (G)", toggle=True)
+        self._axes_btn = ToolbarBtn("axis-arrow", "Toggle axes (A)", toggle=True)
+        self._grid_btn.set_active(True)
+        self._axes_btn.set_active(True)
 
-        layout.addStretch()
+        self._grid_btn.bind(on_release=self._toggle_grid)
+        self._axes_btn.bind(on_release=self._toggle_axes)
+        self.add_widget(self._grid_btn)
+        self.add_widget(self._axes_btn)
 
-        # Sync timer
-        self._timer = QTimer(self)
-        self._timer.timeout.connect(self._sync)
-        self._timer.start(200)
+        # spacer
+        spacer = Widget()
+        self.add_widget(spacer)
 
-    def _sep(self, layout):
-        line = QFrame()
-        line.setFrameShape(QFrame.Shape.VLine)
-        line.setFixedWidth(1)
-        line.setFixedHeight(18)
-        line.setStyleSheet(f"color:{BORDER};")
-        layout.addWidget(line)
-        layout.addSpacing(2)
+        # sync timer
+        Clock.schedule_interval(self._sync, 0.2)
 
-    def _sync(self):
-        self._undo_btn.setEnabled(self._canvas.can_undo())
-        self._redo_btn.setEnabled(self._canvas.can_redo())
-        pct = round(self._canvas.scale() / Canvas.BASE_SCALE * 100)
-        self._zoom_label.setText(f"{pct}%")
+    def _sep(self):
+        sep = Widget(size_hint=(None, None), size=(dp(1), dp(18)))
+        with sep.canvas:
+            Color(*BORDER, 1)
+            Rectangle(pos=sep.pos, size=sep.size)
+        sep.bind(pos=lambda w, v: setattr(
+            sep.canvas.children[-1], "pos", v))
+        self.add_widget(sep)
+        self.add_widget(Widget(size_hint=(None, 1), width=dp(2)))
+
+    def _update_border(self, *_):
+        self._border_line.points = [
+            self.x, self.y,
+            self.x + self.width, self.y,
+        ]
+
+    def _toggle_grid(self, *_):
+        self._canvas.toggle_grid()
+        self._grid_btn.set_active(self._canvas.show_grid())
+
+    def _toggle_axes(self, *_):
+        self._canvas.toggle_axes()
+        self._axes_btn.set_active(self._canvas.show_axes())
+
+    def _sync(self, dt):
+        pct = round(self._canvas.scale() / CartesianCanvas.BASE_SCALE * 100)
+        self._zoom_lbl.text = f"{pct}%"
+        self._undo.icon_color = (
+            list(TEXT) + [1] if self._canvas.can_undo()
+            else list(MUTED) + [0.4]
+        )
+        self._redo.icon_color = (
+            list(TEXT) + [1] if self._canvas.can_redo()
+            else list(MUTED) + [0.4]
+        )
 
 
 # ══════════════════════════════════════════════════════════════════════
 #  Sidebar nav item
 # ══════════════════════════════════════════════════════════════════════
-class NavItem(QToolButton):
-    def __init__(self, icon_key, label, shortcut="", pending=False, parent=None):
-        super().__init__(parent)
-        self._icon_key = icon_key
-        self._label    = label
-        self._shortcut = shortcut
+class NavItem(MDBoxLayout):
+    active = BooleanProperty(False)
+
+    def __init__(self, tool_id, icon, label, shortcut="",
+                 pending=False, group=None, **kw):
+        super().__init__(**kw)
+        self.tool_id   = tool_id
         self._pending  = pending
+        self._group    = group
         self._collapsed = False
-        self.setCheckable(True)
-        self.setCursor(Qt.CursorShape.PointingHandCursor)
-        self.setFixedHeight(34)
-        self.setSizePolicy(QSizePolicy.Policy.Expanding,
-                           QSizePolicy.Policy.Fixed)
-        self._update()
 
-    def set_collapsed(self, collapsed):
-        self._collapsed = collapsed
-        self._update()
+        self.orientation = "horizontal"
+        self.size_hint_y = None
+        self.height = dp(36)
+        self.padding = [dp(10), 0, dp(8), 0]
+        self.spacing = dp(8)
+        self.radius  = [dp(4)]
 
-    def _update(self):
-        char = ICON_CHARS.get(self._icon_key, "?")
-        tip = self._label
-        if self._shortcut: tip += f"  ({self._shortcut})"
-        if self._pending:  tip += "  [Pending]"
-        self.setToolTip(tip)
+        # active indicator bar
+        with self.canvas.before:
+            self._bar_color = Color(*ACCENT, 0)
+            self._bar = Rectangle(pos=self.pos, size=(dp(2), self.height))
+        self.bind(pos=self._update_bar, size=self._update_bar)
 
-        if self._collapsed:
-            self.setText(char)
-            self.setStyleSheet(self._style(icon_only=True))
+        # icon
+        self._icon_btn = MDIconButton(
+            icon=icon,
+            size_hint=(None, None),
+            size=(dp(24), dp(24)),
+            theme_icon_color="Custom",
+            icon_color=list(MUTED) + [1],
+        )
+        self.add_widget(self._icon_btn)
+
+        # label
+        badge = "  ·" if pending else ""
+        sc    = f"  {shortcut}" if shortcut else ""
+        self._lbl = MDLabel(
+            text=f"{label}{badge}{sc}",
+            theme_text_color="Custom",
+            text_color=list(TEXT) + [1],
+            font_style="Body2",
+            size_hint=(1, 1),
+        )
+        self.add_widget(self._lbl)
+
+        self.on_active(self, False)
+        self.bind(on_touch_down=self._on_tap)
+        self._icon_btn.bind(on_release=lambda _: self._fire())
+
+    def _fire(self):
+        if self._group:
+            self._group(self.tool_id)
+
+    def _on_tap(self, widget, touch):
+        if self.collide_point(*touch.pos):
+            self._fire()
+            return True
+        return False
+
+    def on_active(self, instance, value):
+        if value:
+            self.md_bg_color = (*ACCENT, 0.14)
+            self._icon_btn.icon_color = list(ACCENT) + [1]
+            self._lbl.text_color = list(ACCENT) + [1]
+            self._bar_color.a = 1
         else:
-            badge = "  ·" if self._pending else ""
-            sc    = f"  {self._shortcut}" if self._shortcut else ""
-            self.setText(f" {char}  {self._label}{badge}{sc}")
-            self.setStyleSheet(self._style(icon_only=False))
+            self.md_bg_color = (0, 0, 0, 0)
+            self._icon_btn.icon_color = list(MUTED) + [1]
+            self._lbl.text_color = list(TEXT) + [1]
+            self._bar_color.a = 0
 
-    def _style(self, icon_only):
-        align = "center" if icon_only else "left"
-        pad   = "0" if icon_only else "0 10px"
-        return f"""
-            QToolButton {{
-                background: transparent;
-                color: {TEXT};
-                border: none;
-                border-radius: 4px;
-                font-size: {"15px" if icon_only else "12px"};
-                text-align: {align};
-                padding: {pad};
-            }}
-            QToolButton:hover {{
-                background: {ELEVATED};
-                color: {ACCENT_H};
-            }}
-            QToolButton:checked {{
-                background: rgba(255,138,36,0.14);
-                color: {ACCENT};
-                border-left: 2px solid {ACCENT};
-            }}
-        """
+    def _update_bar(self, *_):
+        self._bar.pos  = (self.x, self.y + dp(8))
+        self._bar.size = (dp(2), self.height - dp(16))
+
+    def set_collapsed(self, v):
+        self._collapsed = v
+        self._lbl.opacity = 0 if v else 1
+
+    def on_touch_move(self, touch): return False
 
 
 # ══════════════════════════════════════════════════════════════════════
 #  Sidebar
 # ══════════════════════════════════════════════════════════════════════
-TOOL_GROUPS = [
-    ("Geometry", "geometry", [
-        ("select",    "select",    "Select",        "V", False),
-        ("point",     "point",     "Point",         "P", True),
-        ("line",      "line",      "Line",          "L", True),
-        ("segment",   "segment",   "Segment",       "S", True),
-        ("ray",       "ray",       "Ray",           "R", True),
-        ("circle",    "circle",    "Circle",        "C", True),
-        ("polygon",   "polygon",   "Polygon",       "N", True),
-    ]),
-    ("Drawing Tools", "pencil", [
-        ("pan",       "pan",       "Pan",           "H", False),
-        ("midpoint",  "midpoint",  "Midpoint",      "",  True),
-        ("intersect", "intersect", "Intersection",  "",  True),
-        ("perp",      "perp",      "Perpendicular", "",  True),
-        ("parallel",  "parallel",  "Parallel",      "",  True),
-    ]),
-    ("Transformations", "transform", [
-        ("translate", "translate", "Translate",     "",  True),
-        ("rotate",    "rotate",    "Rotate",        "",  True),
-        ("reflect",   "reflect",   "Reflect",       "",  True),
-        ("scale_t",   "scale_t",   "Scale",         "",  True),
-    ]),
-    ("Measurements", "measure", [
-        ("distance",  "distance",  "Distance",      "",  True),
-        ("angle",     "angle",     "Angle",         "",  True),
-        ("area",      "area",      "Area",          "",  True),
-        ("coords",    "coords",    "Coordinates",   "K", False),
-    ]),
-]
+from kivy.metrics import sp
 
+class Sidebar(MDBoxLayout):
+    EXPANDED_W  = dp(260)
+    COLLAPSED_W = dp(64)
 
-class Sidebar(QWidget):
-    tool_changed = pyqtSignal(str)
-
-    EXPANDED_W  = 260
-    COLLAPSED_W = 64
-
-    def __init__(self, parent=None):
-        super().__init__(parent)
+    def __init__(self, on_tool=None, **kw):
+        super().__init__(**kw)
+        self._on_tool = on_tool
         self._collapsed = False
-        self.setFixedWidth(self.EXPANDED_W)
-        self.setStyleSheet(f"background:{SURFACE}; "
-                           f"border-left:1px solid {BORDER};")
-
-        root = QVBoxLayout(self)
-        root.setContentsMargins(0, 0, 0, 0)
-        root.setSpacing(0)
-
-        # ── header ──────────────────────────────────────────────────
-        header = QWidget()
-        header.setFixedHeight(42)
-        header.setStyleSheet(f"border-bottom:1px solid {BORDER};")
-        hl = QHBoxLayout(header)
-        hl.setContentsMargins(12, 0, 12, 0)
-        hl.setSpacing(8)
-
-        self._hamburger = QToolButton()
-        self._hamburger.setText("☰")
-        self._hamburger.setFixedSize(34, 34)
-        self._hamburger.setCursor(Qt.CursorShape.PointingHandCursor)
-        self._hamburger.setToolTip("Collapse sidebar  (B)")
-        self._hamburger.setStyleSheet(f"""
-            QToolButton {{
-                background: transparent; color: {MUTED};
-                border: none; border-radius: 4px; font-size: 16px;
-            }}
-            QToolButton:hover {{ background:{ELEVATED}; color:{ACCENT_H}; }}
-        """)
-        self._hamburger.clicked.connect(self.toggle)
-
-        self._title = QLabel("TOOLS")
-        self._title.setStyleSheet(f"color:{MUTED}; font-size:11px; "
-                                  f"font-weight:700; letter-spacing:2px;")
-
-        hl.addWidget(self._hamburger)
-        hl.addWidget(self._title)
-        hl.addStretch()
-        root.addWidget(header)
-
-        # ── scroll area ─────────────────────────────────────────────
-        scroll = QScrollArea()
-        scroll.setWidgetResizable(True)
-        scroll.setHorizontalScrollBarPolicy(
-            Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
-        scroll.setStyleSheet(f"""
-            QScrollArea {{ border: none; background: transparent; }}
-            QScrollBar:vertical {{
-                background: transparent; width: 4px; margin: 0;
-            }}
-            QScrollBar::handle:vertical {{
-                background: {BORDER}; border-radius: 2px; min-height: 20px;
-            }}
-            QScrollBar::add-line:vertical, QScrollBar::sub-line:vertical {{
-                height: 0;
-            }}
-        """)
-
-        inner = QWidget()
-        inner.setStyleSheet("background: transparent;")
-        self._nav_layout = QVBoxLayout(inner)
-        self._nav_layout.setContentsMargins(0, 4, 0, 16)
-        self._nav_layout.setSpacing(0)
-
         self._all_items: list[NavItem] = []
-        self._btn_group = QButtonGroup(self)
-        self._btn_group.setExclusive(True)
+        self._active_tool = "select"
 
-        for group_label, group_icon, items in TOOL_GROUPS:
-            # group header
-            lbl = QLabel(f" {ICON_CHARS.get(group_icon,'·')}  {group_label}")
-            lbl.setFixedHeight(28)
-            lbl.setStyleSheet(f"color:{MUTED}; font-size:10px; "
-                              f"font-weight:700; letter-spacing:1px; "
-                              f"padding-top:10px;")
-            lbl.setObjectName(f"grp_{group_label}")
-            self._nav_layout.addWidget(lbl)
+        self.orientation = "vertical"
+        self.size_hint   = (None, 1)
+        self.width       = self.EXPANDED_W
+        self.md_bg_color = list(SURFACE) + [1]
 
-            for tool_id, icon_key, label, shortcut, pending in items:
-                item = NavItem(icon_key, label, shortcut, pending)
-                item.setObjectName(tool_id)
-                item.clicked.connect(
-                    lambda _, tid=tool_id: self.tool_changed.emit(tid))
-                self._btn_group.addButton(item)
+        # border left
+        with self.canvas.before:
+            Color(*BORDER, 1)
+            self._border = Line(points=[0, 0, 0, 0], width=1)
+        self.bind(pos=self._upd_border, size=self._upd_border)
+
+        # ── Header ──────────────────────────────────────────────────
+        header = MDBoxLayout(
+            orientation="horizontal",
+            size_hint_y=None,
+            height=dp(44),
+            padding=[dp(10), 0, dp(10), 0],
+            spacing=dp(8),
+            md_bg_color=list(SURFACE) + [1],
+        )
+        with header.canvas.after:
+            Color(*BORDER, 1)
+            self._hdr_line = Line(points=[0, 0, 0, 0], width=1)
+        header.bind(pos=self._upd_hdr, size=self._upd_hdr)
+
+        self._hamburger = MDIconButton(
+            icon="menu",
+            size_hint=(None, None),
+            size=(dp(36), dp(36)),
+            theme_icon_color="Custom",
+            icon_color=list(MUTED) + [1],
+        )
+        self._hamburger.bind(on_release=lambda _: self.toggle())
+
+        self._title = MDLabel(
+            text="TOOLS",
+            theme_text_color="Custom",
+            text_color=list(MUTED) + [1],
+            font_style="Overline",
+            size_hint=(1, 1),
+        )
+
+        header.add_widget(self._hamburger)
+        header.add_widget(self._title)
+        self.add_widget(header)
+
+        # ── Scroll area ──────────────────────────────────────────────
+        scroll = MDScrollView(
+            size_hint=(1, 1),
+            do_scroll_x=False,
+            bar_width=dp(4),
+            scroll_type=["bars", "content"],
+        )
+
+        self._nav = MDBoxLayout(
+            orientation="vertical",
+            size_hint_y=None,
+            padding=[0, dp(4), 0, dp(16)],
+            spacing=0,
+        )
+        self._nav.bind(minimum_height=self._nav.setter("height"))
+
+        # build groups
+        for group_label, group_icon, tools in TOOL_GROUPS:
+            # group label
+            grp_lbl = MDLabel(
+                text=f"  {group_label.upper()}",
+                theme_text_color="Custom",
+                text_color=list(MUTED) + [1],
+                font_style="Overline",
+                size_hint_y=None,
+                height=dp(32),
+            )
+            grp_lbl.padding = [dp(16), 0, 0, 0]
+            self._nav.add_widget(grp_lbl)
+
+            for tool_id, icon, label, shortcut, pending in tools:
+                item = NavItem(
+                    tool_id=tool_id,
+                    icon=icon,
+                    label=label,
+                    shortcut=shortcut,
+                    pending=pending,
+                    group=self._select_tool,
+                )
+                # margin wrapper
+                wrapper = MDBoxLayout(
+                    size_hint_y=None,
+                    height=dp(36),
+                    padding=[dp(6), dp(1), dp(6), dp(1)],
+                    md_bg_color=(0, 0, 0, 0),
+                )
+                wrapper.add_widget(item)
+                self._nav.add_widget(wrapper)
                 self._all_items.append(item)
-                self._nav_layout.addWidget(item)
 
-        # Settings group
-        sep_lbl = QLabel(f" ⚙  Settings")
-        sep_lbl.setFixedHeight(28)
-        sep_lbl.setStyleSheet(f"color:{MUTED}; font-size:10px; "
-                              f"font-weight:700; letter-spacing:1px; "
-                              f"padding-top:10px;")
-        self._nav_layout.addWidget(sep_lbl)
+        # Settings
+        settings_lbl = MDLabel(
+            text="  SETTINGS",
+            theme_text_color="Custom",
+            text_color=list(MUTED) + [1],
+            font_style="Overline",
+            size_hint_y=None,
+            height=dp(32),
+        )
+        self._nav.add_widget(settings_lbl)
 
-        snap_btn = QToolButton()
-        snap_btn.setText(" ⊹  Snap to grid")
-        snap_btn.setCheckable(True)
-        snap_btn.setFixedHeight(34)
-        snap_btn.setSizePolicy(QSizePolicy.Policy.Expanding,
-                               QSizePolicy.Policy.Fixed)
-        snap_btn.setStyleSheet(f"""
-            QToolButton {{
-                background: transparent; color:{TEXT};
-                border: none; border-radius:4px;
-                font-size:12px; text-align:left; padding:0 10px;
-            }}
-            QToolButton:hover {{ background:{ELEVATED}; color:{ACCENT_H}; }}
-            QToolButton:checked {{ color:{ACCENT}; }}
-        """)
-        self._nav_layout.addWidget(snap_btn)
-        self._nav_layout.addStretch()
+        # Snap toggle
+        self._snap_item = NavItem(
+            tool_id="snap",
+            icon="grid-large",
+            label="Snap to grid",
+            group=lambda _: self._toggle_snap(),
+        )
+        snap_wrapper = MDBoxLayout(
+            size_hint_y=None, height=dp(36),
+            padding=[dp(6), dp(1), dp(6), dp(1)],
+        )
+        snap_wrapper.add_widget(self._snap_item)
+        self._nav.add_widget(snap_wrapper)
 
-        scroll.setWidget(inner)
-        root.addWidget(scroll, 1)
+        scroll.add_widget(self._nav)
+        self.add_widget(scroll)
 
-        # select first item by default
-        if self._all_items:
-            self._all_items[0].setChecked(True)
+        # select first tool
+        self._select_tool("select")
 
-        # animation
-        self._anim = QPropertyAnimation(self, b"minimumWidth")
-        self._anim.setDuration(180)
-        self._anim.setEasingCurve(QEasingCurve.Type.InOutQuad)
-        self._anim2 = QPropertyAnimation(self, b"maximumWidth")
-        self._anim2.setDuration(180)
-        self._anim2.setEasingCurve(QEasingCurve.Type.InOutQuad)
+    def _upd_border(self, *_):
+        self._border.points = [
+            self.x, self.y,
+            self.x, self.y + self.height,
+        ]
+
+    def _upd_hdr(self, widget, *_):
+        self._hdr_line.points = [
+            widget.x, widget.y,
+            widget.x + widget.width, widget.y,
+        ]
+
+    def _select_tool(self, tool_id):
+        self._active_tool = tool_id
+        for item in self._all_items:
+            item.active = (item.tool_id == tool_id)
+        if self._on_tool:
+            self._on_tool(tool_id)
+
+    def _toggle_snap(self):
+        self._snap_item.active = not self._snap_item.active
 
     def toggle(self):
         self._collapsed = not self._collapsed
         target = self.COLLAPSED_W if self._collapsed else self.EXPANDED_W
-
-        self._anim.stop(); self._anim2.stop()
-        self._anim.setStartValue(self.width())
-        self._anim.setEndValue(target)
-        self._anim2.setStartValue(self.width())
-        self._anim2.setEndValue(target)
-        self._anim.start(); self._anim2.start()
-
-        self._title.setVisible(not self._collapsed)
-        for item in self._all_items:
+        Animation(width=target, duration=0.18, t="in_out_quad").start(self)
+        self._title.opacity = 0 if self._collapsed else 1
+        for item in self._all_items + [self._snap_item]:
             item.set_collapsed(self._collapsed)
-
-        # update group labels
-        for lbl in self.findChildren(QLabel):
-            if lbl.objectName().startswith("grp_"):
-                lbl.setVisible(not self._collapsed)
 
 
 # ══════════════════════════════════════════════════════════════════════
 #  Status bar
 # ══════════════════════════════════════════════════════════════════════
-class StatusBar(QWidget):
-    def __init__(self, parent=None):
-        super().__init__(parent)
-        self.setFixedHeight(26)
-        self.setStyleSheet(f"background:{SURFACE}; border-top:1px solid {BORDER};")
+class StatusBar(MDBoxLayout):
+    def __init__(self, **kw):
+        super().__init__(**kw)
+        self.orientation = "horizontal"
+        self.size_hint_y = None
+        self.height = dp(28)
+        self.padding = [dp(12), 0, dp(12), 0]
+        self.spacing = dp(8)
+        self.md_bg_color = list(SURFACE) + [1]
 
-        layout = QHBoxLayout(self)
-        layout.setContentsMargins(12, 0, 12, 0)
-        layout.setSpacing(8)
+        with self.canvas.before:
+            Color(*BORDER, 1)
+            self._line = Line(points=[0, 0, 0, 0], width=1)
+        self.bind(pos=self._upd, size=self._upd)
 
-        self._msg = QLabel("Select — Drag to pan. Scroll to zoom.")
-        self._msg.setStyleSheet(f"color:{MUTED}; font-size:11px;")
-        layout.addWidget(self._msg, 1)
+        self._msg = MDLabel(
+            text="Select — Drag to pan. Scroll to zoom.",
+            theme_text_color="Custom",
+            text_color=list(MUTED) + [1],
+            font_style="Caption",
+            size_hint=(1, 1),
+        )
+        self.add_widget(self._msg)
 
-        self._coords = QLabel("x —   y —")
-        self._coords.setStyleSheet(
-            f"color:{MUTED}; font-size:11px; font-variant-numeric:tabular-nums;")
-        layout.addWidget(self._coords)
+        self._coords = MDLabel(
+            text="x —   y —",
+            theme_text_color="Custom",
+            text_color=list(MUTED) + [1],
+            font_style="Caption",
+            size_hint=(None, 1),
+            width=dp(140),
+            halign="right",
+        )
+        self.add_widget(self._coords)
+
+    def _upd(self, *_):
+        self._line.points = [
+            self.x, self.y + self.height,
+            self.x + self.width, self.y + self.height,
+        ]
 
     def set_tool(self, name, pending=False):
-        msg = f"{name} — {'Pending: geometry engine not connected' if pending else 'Drag to pan. Scroll to zoom.'}"
-        self._msg.setText(msg)
-        self._msg.setStyleSheet(
-            f"color:{'#F2F2F2' if pending else MUTED}; font-size:11px;")
+        msg = (f"{name} — Pending: geometry engine not connected"
+               if pending else
+               f"{name} — Drag to pan. Scroll to zoom.")
+        self._msg.text = msg
+        c = list(TEXT) if pending else list(MUTED)
+        self._msg.text_color = c + [1]
 
     def set_coords(self, x, y):
         def fmt(v):
             if abs(v) >= 100: return f"{v:.1f}"
             return f"{v:.2f}"
-        self._coords.setText(f"x {fmt(x)}   y {fmt(y)}")
+        self._coords.text = f"x {fmt(x)}   y {fmt(y)}"
 
 
 # ══════════════════════════════════════════════════════════════════════
-#  Main Window
+#  Root layout
 # ══════════════════════════════════════════════════════════════════════
-class MainWindow(QMainWindow):
-    def __init__(self):
-        super().__init__()
-        self.setWindowTitle("Geometry")
-        self.resize(1280, 800)
-        self.setMinimumSize(640, 480)
-        self.setStyleSheet(f"background:{BG}; color:{TEXT};")
+class RootLayout(MDBoxLayout):
+    def __init__(self, **kw):
+        super().__init__(**kw)
+        self.orientation = "horizontal"
 
-        # central widget
-        central = QWidget()
-        self.setCentralWidget(central)
+        # left column
+        col = MDBoxLayout(
+            orientation="vertical",
+            size_hint=(1, 1),
+            md_bg_color=list(BG) + [1],
+        )
 
-        main_layout = QHBoxLayout(central)
-        main_layout.setContentsMargins(0, 0, 0, 0)
-        main_layout.setSpacing(0)
-
-        # left: workspace column
-        workspace_col = QWidget()
-        workspace_col.setStyleSheet(f"background:{BG};")
-        col_layout = QVBoxLayout(workspace_col)
-        col_layout.setContentsMargins(0, 0, 0, 0)
-        col_layout.setSpacing(0)
-
-        # canvas
-        self._canvas = Canvas()
-        self._canvas.setSizePolicy(QSizePolicy.Policy.Expanding,
-                                   QSizePolicy.Policy.Expanding)
-
-        # sidebar (created before toolbar so toolbar can reference it)
-        self._sidebar = Sidebar()
-
-        # toolbar
-        self._toolbar = Toolbar(self._canvas, self._sidebar)
-
-        # status bar
+        self._canvas = CartesianCanvas(size_hint=(1, 1))
         self._status = StatusBar()
+        self._toolbar = TopToolbar(self._canvas)
+        self._sidebar = Sidebar(on_tool=self._on_tool)
 
-        col_layout.addWidget(self._toolbar)
-        col_layout.addWidget(self._canvas, 1)
-        col_layout.addWidget(self._status)
+        col.add_widget(self._toolbar)
+        col.add_widget(self._canvas)
+        col.add_widget(self._status)
 
-        main_layout.addWidget(workspace_col, 1)
-        main_layout.addWidget(self._sidebar)
+        self.add_widget(col)
+        self.add_widget(self._sidebar)
 
-        # signals
-        self._canvas.pointer_moved.connect(self._status.set_coords)
-        self._sidebar.tool_changed.connect(self._on_tool)
+        # wire coords
+        self._canvas.bind(pointer_x=self._on_pointer,
+                          pointer_y=self._on_pointer)
+
+        # keyboard
+        Window.bind(on_key_down=self._on_key)
+
+    def _on_pointer(self, *_):
+        self._status.set_coords(
+            self._canvas.pointer_x,
+            self._canvas.pointer_y,
+        )
 
     def _on_tool(self, tool_id):
-        PENDING = {
-            "point","line","segment","ray","circle","polygon",
-            "midpoint","intersect","perp","parallel",
-            "translate","rotate","reflect","scale_t",
-            "distance","angle","area",
-        }
-        pending = tool_id in PENDING
+        pending = tool_id in PENDING_TOOLS
         self._status.set_tool(tool_id.capitalize(), pending)
 
-    def keyPressEvent(self, event: QKeyEvent):
-        mod = event.modifiers()
-        key = event.key()
-        ctrl = mod & Qt.KeyboardModifier.ControlModifier
+    def _on_key(self, window, key, scancode, codepoint, modifiers):
+        ctrl = "ctrl" in modifiers
+        c = codepoint or ""
 
         if ctrl:
-            if key == Qt.Key.Key_Z:
-                self._canvas.undo(); return
-            if key == Qt.Key.Key_Y:
-                self._canvas.redo(); return
-            if key in (Qt.Key.Key_Plus, Qt.Key.Key_Equal):
-                self._canvas.zoom_center(1.2); return
-            if key == Qt.Key.Key_Minus:
-                self._canvas.zoom_center(1 / 1.2); return
-            if key == Qt.Key.Key_0:
-                self._canvas.reset_view(); return
+            if c == "z":   self._canvas.undo();                return True
+            if c == "y":   self._canvas.redo();                return True
+            if c == "+":   self._canvas.zoom_center(1.2);      return True
+            if c == "-":   self._canvas.zoom_center(1 / 1.2);  return True
+            if c == "0":   self._canvas.reset_view();           return True
 
-        if key == Qt.Key.Key_G: self._canvas.toggle_grid(); return
-        if key == Qt.Key.Key_A: self._canvas.toggle_axes(); return
-        if key == Qt.Key.Key_B: self._sidebar.toggle();     return
+        if c == "g":  self._canvas.toggle_grid(); return True
+        if c == "a":  self._canvas.toggle_axes(); return True
+        if c == "b":  self._sidebar.toggle();     return True
 
-        super().keyPressEvent(event)
+        # arrow pan
+        STEP = 120 if "shift" in modifiers else 48
+        if key == 276: self._canvas.pan_by( STEP, 0); return True  # left
+        if key == 275: self._canvas.pan_by(-STEP, 0); return True  # right
+        if key == 273: self._canvas.pan_by(0,  STEP); return True  # up
+        if key == 274: self._canvas.pan_by(0, -STEP); return True  # down
+        if key == 278: self._canvas.reset_view();      return True  # Home
+
+        return False
 
 
 # ══════════════════════════════════════════════════════════════════════
-#  Entry point
+#  App
 # ══════════════════════════════════════════════════════════════════════
-def main():
-    app = QApplication(sys.argv)
-    app.setApplicationName("Geometry")
-    app.setStyle("Fusion")
-
-    # dark palette for native widgets
-    from PyQt6.QtGui import QPalette
-    palette = QPalette()
-    palette.setColor(QPalette.ColorRole.Window,          QColor(BG))
-    palette.setColor(QPalette.ColorRole.WindowText,      QColor(TEXT))
-    palette.setColor(QPalette.ColorRole.Base,            QColor(SURFACE))
-    palette.setColor(QPalette.ColorRole.AlternateBase,   QColor(ELEVATED))
-    palette.setColor(QPalette.ColorRole.ToolTipBase,     QColor(ELEVATED))
-    palette.setColor(QPalette.ColorRole.ToolTipText,     QColor(TEXT))
-    palette.setColor(QPalette.ColorRole.Text,            QColor(TEXT))
-    palette.setColor(QPalette.ColorRole.Button,          QColor(SURFACE))
-    palette.setColor(QPalette.ColorRole.ButtonText,      QColor(TEXT))
-    palette.setColor(QPalette.ColorRole.Highlight,       QColor(ACCENT))
-    palette.setColor(QPalette.ColorRole.HighlightedText, QColor("#000"))
-    app.setPalette(palette)
-
-    win = MainWindow()
-    win.show()
-    sys.exit(app.exec())
+class GeometryApp(MDApp):
+    def build(self):
+        self.theme_cls.theme_style = "Dark"
+        self.theme_cls.primary_palette = "Orange"
+        self.title = "Geometry"
+        Window.clearcolor = (*BG, 1)
+        return RootLayout()
 
 
 if __name__ == "__main__":
-    main()
+    GeometryApp().run()
