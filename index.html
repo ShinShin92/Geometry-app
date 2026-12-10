@@ -1,0 +1,36 @@
+<!DOCTYPE html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="color-scheme" content="dark" />
+    <meta name="theme-color" content="#101114" />
+    <title>Geometry</title>
+    <script>
+      try {
+        var stored = localStorage.getItem("geometry.sidebar");
+        if (stored === "collapsed" || (stored === null && innerWidth < 1100)) {
+          document.documentElement.classList.add("sidebar-boot-collapsed");
+        }
+      } catch (e) {}
+    </script>
+    <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cpath d='M4 18.5h16M12 18.5V4' stroke='%239297A1' stroke-width='1.6' fill='none'/%3E%3Cpath d='M12 18.5 19 8' stroke='%23FF8A24' stroke-width='1.8' fill='none'/%3E%3Ccircle cx='12' cy='18.5' r='1.8' fill='%23FF8A24'/%3E%3C/svg%3E" />
+    <link rel="stylesheet" href="./css/app.css" />
+  </head>
+  <body>
+    <div id="app" class="app">
+      <div class="workspace-column">
+        <header id="toolbar" class="toolbar" role="toolbar" aria-label="Workspace"></header>
+        <main id="stage" class="stage">
+          <canvas id="grid" tabindex="0" aria-label="Cartesian geometry workspace"></canvas>
+          <div id="shortcuts" class="shortcuts" hidden></div>
+        </main>
+        <footer id="status" class="status"></footer>
+      </div>
+      <div id="scrim" class="scrim" hidden></div>
+      <aside id="sidebar" class="sidebar" aria-label="Tools"></aside>
+    </div>
+    <div id="live" class="sr-only" aria-live="polite"></div>
+    <script type="module" src="./js/main.js"></script>
+  </body>
+</html>
