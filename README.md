@@ -1,28 +1,21 @@
 # Geometry App
 
-A professional dark-theme geometry workspace — desktop application built with Electron.
+A professional dark-theme geometry workspace — desktop application built with PyQt6.
 
 ## Requirements
 
-- [Node.js](https://nodejs.org) v18 or newer
+- Python 3.9 or newer
+- pip
 
-## Run as desktop app
+## Install & Run
 
 ```bash
 git clone https://github.com/ShinShin92/Geometry-app.git
 cd Geometry-app
 git checkout matin
-npm install
-npm start
+pip install -r requirements.txt
+py gui/main.py
 ```
-
-## Run in browser (for quick preview)
-
-```bash
-node serve.mjs
-```
-
-Then open http://127.0.0.1:8765 in your browser.
 
 ## Keyboard shortcuts
 
@@ -39,4 +32,5 @@ Then open http://127.0.0.1:8765 in your browser.
 | Ctrl + + | Zoom in |
 | Ctrl + - | Zoom out |
 | Ctrl + 0 | Reset view |
-| ? | Show all shortcuts |
+| Arrows | Pan view |
+| Home | Reset view |
