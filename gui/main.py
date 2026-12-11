@@ -32,7 +32,7 @@ from kivy.properties import (
     BooleanProperty, NumericProperty, StringProperty, ObjectProperty,
 )
 from kivymd.app import MDApp
-from kivymd.uix.button import MDIconButton, MDFlatButton
+from kivymd.uix.button import MDIconButton, MDButton
 from kivymd.uix.tooltip import MDTooltip
 from kivymd.uix.label import MDLabel
 from kivymd.uix.boxlayout import MDBoxLayout
