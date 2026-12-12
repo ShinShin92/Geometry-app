@@ -78,6 +78,12 @@ class GeometryApp(MDApp):
     def on_start(self):
         Window.minimum_height = MIN_WINDOW_HEIGHT
         Window.minimum_width = MIN_WINDOW_WIDTH
+        # Safety: disable Kivy multitouch emulation (red touch dots) at runtime too.
+        try:
+            from kivy.config import Config
+            Config.set("input", "mouse", "mouse,disable_multitouch")
+        except Exception:
+            pass
         if Window.width < MIN_WINDOW_WIDTH or Window.height < MIN_WINDOW_HEIGHT:
             Window.size = (max(WINDOW_WIDTH, MIN_WINDOW_WIDTH), max(WINDOW_HEIGHT, MIN_WINDOW_HEIGHT))
         Window.bind(on_key_down=self.on_key_down, on_key_up=self.on_key_up)
@@ -137,17 +143,16 @@ class GeometryApp(MDApp):
             platform_win.toggle_maximize_restore()
             if self.ui is not None:
                 self.ui.toolbar.refresh_window_controls()
+                # Win32 state can settle asynchronously; resync icon.
+                Clock.schedule_once(lambda _dt: self.ui.toolbar.refresh_window_controls(), 0.15)
+                Clock.schedule_once(lambda _dt: self.ui.toolbar.refresh_window_controls(), 0.4)
         else:
             try:
-                if Window.maximize == "auto":
-                    Window.restore()
-                else:
-                    Window.maximize()
+                Window.maximize()
             except Exception:
-                try:
-                    Window.maximize()
-                except Exception:
-                    pass
+                pass
+            if self.ui is not None:
+                self.ui.toolbar.refresh_window_controls()
 
     def close_window(self) -> None:
         if platform_win.is_windows():

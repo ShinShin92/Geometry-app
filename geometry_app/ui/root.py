@@ -61,9 +61,27 @@ class GeometryRoot(FloatLayout):
                 local_x, local_y = self.to_widget(*touch.pos)
                 hit = platform_win.resize_hit_test(local_x, local_y, self.width, self.height, border=7)
                 if hit is not None:
-                    platform_win.begin_native_resize(hit)
-                    return True
+                    # Don't steal clicks from window control buttons (top-right title bar).
+                    # They sit inside the top resize border area.
+                    if not self._is_window_control_area(local_x, local_y):
+                        platform_win.begin_native_resize(hit)
+                        return True
         return super().on_touch_down(touch)
+
+    def _is_window_control_area(self, local_x: float, local_y: float) -> bool:
+        """True when point is over the custom title-bar window controls."""
+        try:
+            tb = self.toolbar
+            for name in ("_min_btn", "_max_btn", "_close_btn"):
+                btn = getattr(tb, name, None)
+                if btn is None:
+                    continue
+                # Use a small margin to be safe at edges.
+                if (btn.x - 2) <= local_x <= (btn.right + 2) and (btn.y - 2) <= local_y <= (btn.top + 2):
+                    return True
+            return False
+        except Exception:
+            return False
 
     def show_toast(self, text: str, error: bool = False) -> None:
         if self._toast is not None:

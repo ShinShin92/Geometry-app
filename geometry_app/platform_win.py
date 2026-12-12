@@ -1,4 +1,4 @@
-"""Windows-specific window helpers.
+﻿"""Windows-specific window helpers.
 
 These helpers use Win32 APIs through ctypes so window actions affect the real
 desktop window (not internal Kivy widgets).
@@ -119,70 +119,82 @@ def is_minimized() -> bool:
         return False
 
 
-def minimize_window() -> None:
+def minimize_window() -> bool:
     if not IS_WINDOWS:
-        return
+        return False
     hwnd = _get_hwnd()
     if not hwnd:
-        return
+        return False
+    ok = False
     try:
-        _user32.ShowWindow(hwnd, SW_MINIMIZE)
+        ok = bool(_user32.ShowWindow(hwnd, SW_MINIMIZE))
     except Exception:
+        ok = False
+    if not ok:
         try:
-            _user32.PostMessageW(hwnd, WM_SYSCOMMAND, SC_MINIMIZE, 0)
+            ok = bool(_user32.PostMessageW(hwnd, WM_SYSCOMMAND, SC_MINIMIZE, 0))
         except Exception:
-            pass
+            ok = False
+    return ok
 
 
-def maximize_window() -> None:
+def maximize_window() -> bool:
     if not IS_WINDOWS:
-        return
+        return False
     hwnd = _get_hwnd()
     if not hwnd:
-        return
+        return False
+    ok = False
     try:
-        _user32.ShowWindow(hwnd, SW_MAXIMIZE)
+        ok = bool(_user32.ShowWindow(hwnd, SW_MAXIMIZE))
     except Exception:
+        ok = False
+    if not is_maximized():
         try:
-            _user32.PostMessageW(hwnd, WM_SYSCOMMAND, SC_MAXIMIZE, 0)
+            ok = bool(_user32.PostMessageW(hwnd, WM_SYSCOMMAND, SC_MAXIMIZE, 0)) or ok
         except Exception:
             pass
+    return bool(is_maximized()) or ok
 
 
-def restore_window() -> None:
+def restore_window() -> bool:
     if not IS_WINDOWS:
-        return
+        return False
     hwnd = _get_hwnd()
     if not hwnd:
-        return
+        return False
+    ok = False
     try:
-        _user32.ShowWindow(hwnd, SW_RESTORE)
+        ok = bool(_user32.ShowWindow(hwnd, SW_RESTORE))
     except Exception:
-        try:
-            _user32.PostMessageW(hwnd, WM_SYSCOMMAND, SC_RESTORE, 0)
-        except Exception:
-            pass
-
-
-def toggle_maximize_restore() -> None:
-    if not IS_WINDOWS:
-        return
+        ok = False
     if is_maximized():
-        restore_window()
-    else:
-        maximize_window()
+        try:
+            ok = bool(_user32.PostMessageW(hwnd, WM_SYSCOMMAND, SC_RESTORE, 0)) or ok
+        except Exception:
+            pass
+    return (not is_maximized()) or ok
 
 
-def close_window() -> None:
+def toggle_maximize_restore() -> bool:
+    """Toggle actual Win32 maximize/restore state."""
     if not IS_WINDOWS:
-        return
+        return False
+    if is_maximized():
+        return restore_window()
+    return maximize_window()
+
+
+def close_window() -> bool:
+    if not IS_WINDOWS:
+        return False
     hwnd = _get_hwnd()
     if not hwnd:
-        return
+        return False
     try:
-        _user32.PostMessageW(hwnd, WM_SYSCOMMAND, SC_CLOSE, 0)
+        return bool(_user32.PostMessageW(hwnd, WM_SYSCOMMAND, SC_CLOSE, 0))
     except Exception:
-        pass
+        return False
 
 
 def begin_native_drag() -> bool:

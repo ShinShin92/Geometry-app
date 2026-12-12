@@ -273,7 +273,14 @@ class Toolbar(MDBoxLayout):
         if not self.collide_point(*touch.pos):
             return super().on_touch_down(touch)
 
-        # Normal dispatch first so icon buttons get the event.
+        # Handle custom window controls explicitly (reliable; avoids drag interception).
+        if sys.platform.startswith("win") and getattr(touch, "button", "left") == "left":
+            control = self._window_control_at(touch.pos)
+            if control is not None:
+                control.dispatch("on_release")
+                return True
+
+        # Normal dispatch first so other icon buttons get the event.
         handled = super().on_touch_down(touch)
         if handled:
             return True
@@ -291,6 +298,30 @@ class Toolbar(MDBoxLayout):
             touch.grab(self)
             return True
         return False
+
+    def _window_control_at(self, pos):
+        # Touch coords may be in window space here; be tolerant.
+        candidates = [tuple(pos)]
+        try:
+            # Also try converting as if local coords were passed.
+            candidates.append(tuple(self.to_window(*pos)))
+        except Exception:
+            pass
+        for btn in self._window_controls:
+            for p in candidates:
+                try:
+                    if btn.collide_point(*p):
+                        return btn
+                except Exception:
+                    continue
+            # Fallback: compare in button-local space.
+            try:
+                local = btn.to_widget(*pos)
+                if 0 <= local[0] <= btn.width and 0 <= local[1] <= btn.height:
+                    return btn
+            except Exception:
+                pass
+        return None
 
     def on_touch_move(self, touch):
         if touch.grab_current is self and self._drag_candidate:

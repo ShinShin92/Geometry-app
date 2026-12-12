@@ -52,3 +52,16 @@ def test_public_api_exists():
         "resize_hit_test",
     ]:
         assert hasattr(platform_win, name)
+
+
+def test_window_controls_return_bool():
+    # On non-Windows these should be safe no-ops returning False.
+    if platform_win.IS_WINDOWS:
+        # We can't force real window state here, but the functions must return bools.
+        assert isinstance(platform_win.is_windows(), bool)
+    else:
+        assert platform_win.minimize_window() is False
+        assert platform_win.maximize_window() is False
+        assert platform_win.restore_window() is False
+        assert platform_win.toggle_maximize_restore() is False
+        assert platform_win.close_window() is False

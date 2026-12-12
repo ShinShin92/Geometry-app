@@ -21,6 +21,10 @@ Config.set("graphics", "height", str(WINDOW_HEIGHT))
 Config.set("graphics", "resizable", "1")
 Config.set("graphics", "minimum_width", str(MIN_WINDOW_WIDTH))
 Config.set("graphics", "minimum_height", str(MIN_WINDOW_HEIGHT))
+# Use a custom title bar on Windows so buttons/dragging are fully controllable.
+# Disable Kivy's default multitouch emulation (red right-click dots) which
+# conflicts with our custom right-click/middle-click canvas interactions.
+Config.set("input", "mouse", "mouse,disable_multitouch")
 if sys.platform.startswith("win"):
     Config.set("graphics", "borderless", "1")
 
