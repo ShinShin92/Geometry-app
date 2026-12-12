@@ -143,9 +143,11 @@ clear
 help
 ```
 
-Coordinates may be written as `(x,y)` or `x,y`. Persian and Arabic digits
-(`۰۱۲۳۴۵۶۷۸۹`) are accepted, and object names may use Persian letters. Every
-command uses the same document model and geometry engine as the mouse tools.
+Coordinates may be written as `(x,y)` or `x,y`. For `reflect`, the two names
+after `across` are points that define the mirror line: `reflect A across O B`
+flips `A` over line `OB`. Persian and Arabic digits (`۰۱۲۳۴۵۶۷۸۹`) are accepted,
+and object names may use Persian letters. Every command uses the same document
+model and geometry engine as the mouse tools.
 
 ## Scene files
 

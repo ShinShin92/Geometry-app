@@ -52,7 +52,7 @@ Transforms (about defaults to the origin)
   rotate A 45
   rotate A 45 about B
   scale A 2 about O
-  reflect A across O X
+  reflect A across O B
 
 Document
   delete A
