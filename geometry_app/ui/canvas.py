@@ -422,7 +422,11 @@ class GeometryCanvas(Widget):
         elif self.hover_valid:
             self.hover_valid = False
             self.hover_object = None
+            self.app.on_cursor_leave()
             self.request_redraw()
+        elif not inside and getattr(self.app, "cursor_in_canvas", False):
+            # Mouse moved outside the canvas without a prior valid hover.
+            self.app.on_cursor_leave()
 
     def pan_by_pixels(self, dx: float, dy: float) -> None:
         self.viewport.pan_pixels(dx, dy)

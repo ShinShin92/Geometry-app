@@ -1,14 +1,16 @@
-"""KivyMD application controller for Geometry Studio."""
+﻿"""KivyMD application controller for Geometry Studio."""
 
 from __future__ import annotations
 
 import json
 import os
+import sys
 
 from kivy.clock import Clock
 from kivy.core.window import Window
 from kivymd.app import MDApp
 
+from geometry_app import platform_win
 from geometry_app.agent import Agent
 from geometry_app.config import (
     APP_NAME,
@@ -61,6 +63,7 @@ class GeometryApp(MDApp):
         self.scene_path = DEFAULT_SCENE_FILE
         self.shift_down = False
         self.ui: GeometryRoot | None = None
+        self.cursor_in_canvas = False
         self.state.add_agent_message("agent", WELCOME_MESSAGE)
 
     # ------------------------------------------------------------------
@@ -79,7 +82,12 @@ class GeometryApp(MDApp):
             Window.size = (max(WINDOW_WIDTH, MIN_WINDOW_WIDTH), max(WINDOW_HEIGHT, MIN_WINDOW_HEIGHT))
         Window.bind(on_key_down=self.on_key_down, on_key_up=self.on_key_up)
         Window.bind(mouse_pos=self.ui.canvas_widget.on_mouse_pos)
+        Window.bind(mouse_pos=self.ui.toolbar.on_mouse_pos)
         Window.bind(size=self._on_window_resize)
+        if platform_win.is_windows():
+            # Apply Win32 styles after the SDL window exists so taskbar/min-max work.
+            Clock.schedule_once(lambda _dt: platform_win.ensure_taskbar_styles(), 0)
+            Clock.schedule_once(lambda _dt: platform_win.ensure_taskbar_styles(), 0.2)
         self.ui.canvas_widget.set_tool(self.state.active_tool)
         self.ui.sidebar.refresh()
         self.ui.status.hint_label.text = tool_hint(self.state.active_tool)
@@ -99,14 +107,53 @@ class GeometryApp(MDApp):
 
     def _on_window_resize(self, *_args) -> None:
         Clock.schedule_once(lambda _dt: self._relayout(), 0)
+        if self.ui is not None:
+            self.ui.toolbar.refresh_window_controls()
 
     def on_stop(self):
         try:
             Window.unbind(on_key_down=self.on_key_down, on_key_up=self.on_key_up)
             Window.unbind(mouse_pos=self.ui.canvas_widget.on_mouse_pos)
+            if self.ui is not None:
+                Window.unbind(mouse_pos=self.ui.toolbar.on_mouse_pos)
             Window.unbind(size=self._on_window_resize)
         except Exception:
             pass
+
+    # ------------------------------------------------------------------
+    # Window controls (Windows borderless title bar)
+    # ------------------------------------------------------------------
+    def minimize_window(self) -> None:
+        if platform_win.is_windows():
+            platform_win.minimize_window()
+        else:
+            try:
+                Window.minimize()
+            except Exception:
+                pass
+
+    def toggle_maximize_window(self) -> None:
+        if platform_win.is_windows():
+            platform_win.toggle_maximize_restore()
+            if self.ui is not None:
+                self.ui.toolbar.refresh_window_controls()
+        else:
+            try:
+                if Window.maximize == "auto":
+                    Window.restore()
+                else:
+                    Window.maximize()
+            except Exception:
+                try:
+                    Window.maximize()
+                except Exception:
+                    pass
+
+    def close_window(self) -> None:
+        if platform_win.is_windows():
+            platform_win.close_window()
+        else:
+            self.stop()
 
     # ------------------------------------------------------------------
     # Tools and settings
@@ -388,16 +435,24 @@ class GeometryApp(MDApp):
         font = label_font(text)
         self.ui.status.message_label.font_name = font or self.ui.status.default_font_name
 
+    def _cursor_status_text(self, world: Vec2 | None) -> str:
+        percent = round(self.state.viewport.scale / 48.0 * 100)
+        tool = tool_label(self.state.active_tool)
+        if world is None:
+            return f"X: -- | Y: -- | Zoom: {percent}% | Tool: {tool}"
+        return (
+            f"X: {format_number(world.x, 2)} | Y: {format_number(world.y, 2)} | "
+            f"Zoom: {percent}% | Tool: {tool}"
+        )
+
     def update_status(self) -> None:
         if self.ui is None:
             return
         counts = self.state.document.counts()
         selected = len(self.state.selection)
-        cursor = self.state.cursor_world
-        self.ui.status.coords_label.text = f"x {format_number(cursor.x, 4)}   y {format_number(cursor.y, 4)}"
-        self.ui.status.counts_label.text = (
-            f"{counts['objects']} obj  /  {selected} sel"
-        )
+        world = self.state.cursor_world if getattr(self, "cursor_in_canvas", False) else None
+        self.ui.status.coords_label.text = self._cursor_status_text(world)
+        self.ui.status.counts_label.text = f"{counts['objects']} obj  /  {selected} sel"
         percent = round(self.state.viewport.scale / 48.0 * 100)
         self.ui.status.zoom_label.text = f"{percent}%"
         self.ui.toolbar.refresh()
@@ -405,7 +460,15 @@ class GeometryApp(MDApp):
     def on_cursor(self, world: Vec2) -> None:
         if self.ui is None:
             return
-        self.ui.status.coords_label.text = f"x {format_number(world.x, 4)}   y {format_number(world.y, 4)}"
+        self.cursor_in_canvas = True
+        self.state.cursor_world = world
+        self.ui.status.coords_label.text = self._cursor_status_text(world)
+
+    def on_cursor_leave(self) -> None:
+        if self.ui is None:
+            return
+        self.cursor_in_canvas = False
+        self.ui.status.coords_label.text = self._cursor_status_text(None)
 
     def notify(self, text: str, error: bool = False) -> None:
         if self.ui is not None:

@@ -1,4 +1,4 @@
-"""Launch Geometry Studio.
+﻿"""Launch Geometry Studio.
 
 Usage:
     python main.py
@@ -7,6 +7,7 @@ Usage:
 from __future__ import annotations
 
 import os
+import sys
 
 os.environ.setdefault("KIVY_NO_ARGS", "1")
 
@@ -24,6 +25,9 @@ Config.set("graphics", "height", str(WINDOW_HEIGHT))
 Config.set("graphics", "resizable", "1")
 Config.set("graphics", "minimum_width", str(MIN_WINDOW_WIDTH))
 Config.set("graphics", "minimum_height", str(MIN_WINDOW_HEIGHT))
+# Use a custom title bar on Windows so buttons/dragging are fully controllable.
+if sys.platform.startswith("win"):
+    Config.set("graphics", "borderless", "1")
 
 from kivymd.app import MDApp  # noqa: E402,F401  (ensures KivyMD is available)
 from geometry_app.app import GeometryApp  # noqa: E402

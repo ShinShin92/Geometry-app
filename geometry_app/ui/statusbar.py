@@ -57,14 +57,16 @@ class StatusBar(MDBoxLayout):
         )
         self.add_widget(self.hint_label)
         self.coords_label = MDLabel(
-            text="x 0.00   y 0.00",
+            text="X: 0.00 | Y: 0.00 | Zoom: 100% | Tool: Select",
             theme_text_color="Custom",
             text_color=rgba(theme.TEXT_DIM),
             font_size=sp(9.5),
             size_hint=(None, 1),
-            width=dp(168),
+            width=dp(330),
             halign="right",
             valign="middle",
+            shorten=True,
+            max_lines=1,
         )
         self.add_widget(self.coords_label)
         self.add_widget(VLine(theme.BORDER))
@@ -74,7 +76,7 @@ class StatusBar(MDBoxLayout):
             text_color=rgba(theme.TEXT_MUTED),
             font_size=sp(9),
             size_hint=(None, 1),
-            width=dp(150),
+            width=dp(120),
             halign="right",
             valign="middle",
         )

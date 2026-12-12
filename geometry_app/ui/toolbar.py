@@ -1,15 +1,72 @@
-"""Top application toolbar."""
+﻿"""Top application toolbar / custom window title bar."""
 
 from __future__ import annotations
 
+import sys
+import time
+
+from kivy.clock import Clock
 from kivy.metrics import dp, sp
+from kivy.uix.behaviors import ButtonBehavior
 from kivymd.uix.boxlayout import MDBoxLayout
 from kivymd.uix.label import MDIcon, MDLabel
 
+from geometry_app import platform_win
 from geometry_app.config import VERSION
 from geometry_app.ui import theme
 from geometry_app.ui.theme import rgba
 from geometry_app.ui.widgets import VLine, icon_button
+
+
+class _TitleButton(ButtonBehavior, MDBoxLayout):
+    """Flat window-control button for the custom title bar."""
+
+    def __init__(self, icon: str, callback, *, hover_color=theme.SURFACE_HIGH, icon_color=theme.TEXT_DIM, **kwargs):
+        super().__init__(
+            orientation="horizontal",
+            size_hint=(None, 1),
+            width=dp(46),
+            padding=(0, 0, 0, 0),
+            **kwargs,
+        )
+        self._callback = callback
+        self._hover_color = hover_color
+        self._base_icon_color = icon_color
+        self._hovering = False
+        with self.canvas.before:
+            from kivy.graphics import Color, Rectangle
+
+            self._bg = Color(rgba=(0, 0, 0, 0))
+            self._bg_rect = Rectangle(pos=self.pos, size=self.size)
+        self.bind(pos=self._sync, size=self._sync)
+        self.icon = MDIcon(
+            icon=icon,
+            theme_icon_color="Custom",
+            icon_color=rgba(icon_color),
+            font_size=sp(16),
+            halign="center",
+            valign="middle",
+        )
+        self.icon.size_hint = (1, 1)
+        self.add_widget(self.icon)
+        self.bind(on_release=lambda *_: self._callback())
+
+    def _sync(self, *_args) -> None:
+        self._bg_rect.pos = self.pos
+        self._bg_rect.size = self.size
+
+    def on_enter(self, *_args) -> None:
+        # HoverBehavior is not mixed in (to keep it lightweight); handle via mouse pos in toolbar.
+        pass
+
+    def set_hover(self, hovering: bool) -> None:
+        self._hovering = hovering
+        if hovering:
+            self._bg.rgba = rgba(self._hover_color)
+            self.icon.icon_color = rgba(theme.TEXT)
+        else:
+            self._bg.rgba = (0, 0, 0, 0)
+            self.icon.icon_color = rgba(self._base_icon_color)
 
 
 class Toolbar(MDBoxLayout):
@@ -18,11 +75,14 @@ class Toolbar(MDBoxLayout):
             orientation="horizontal",
             size_hint_y=None,
             height=dp(56),
-            padding=(dp(14), 0, dp(12), 0),
+            padding=(dp(14), 0, dp(6), 0),
             spacing=dp(4),
             **kwargs,
         )
         self.app = app
+        self._last_title_click = 0.0
+        self._drag_candidate = False
+        self._window_controls = []
         with self.canvas.before:
             from kivy.graphics import Color, Rectangle
 
@@ -88,6 +148,8 @@ class Toolbar(MDBoxLayout):
         self.add_widget(self.sidebar_button)
         self.add_widget(self.inspector_button)
         self.add_widget(icon_button("help-circle-outline", app.show_help, size=34, font_size=19))
+        self.add_widget(self._gap(dp(8)))
+        self._build_window_controls()
         self.refresh()
 
     def _sync(self, *_args) -> None:
@@ -151,8 +213,6 @@ class Toolbar(MDBoxLayout):
         self.add_widget(brand)
 
     def _file_actions(self) -> MDBoxLayout:
-        from kivy.uix.widget import Widget
-
         row = MDBoxLayout(
             orientation="horizontal",
             size_hint=(None, 1),
@@ -164,6 +224,109 @@ class Toolbar(MDBoxLayout):
         row.add_widget(icon_button("content-save-outline", self.app.save_scene_dialog, size=34, font_size=18))
         row.add_widget(icon_button("delete-sweep-outline", self.app.clear_scene, size=34, font_size=18))
         return row
+
+    def _build_window_controls(self) -> None:
+        # Only show custom window controls on Windows where we use a borderless window.
+        if not sys.platform.startswith("win"):
+            return
+        wrap = MDBoxLayout(
+            orientation="horizontal",
+            size_hint=(None, 1),
+            width=dp(138),
+            spacing=0,
+            padding=(0, 0, 0, 0),
+        )
+        self._min_btn = _TitleButton("window-minimize", self.app.minimize_window)
+        self._max_btn = _TitleButton("window-maximize", self.app.toggle_maximize_window)
+        self._close_btn = _TitleButton(
+            "window-close",
+            self.app.close_window,
+            hover_color="#8f1d1d",
+            icon_color=theme.TEXT_DIM,
+        )
+        for btn in (self._min_btn, self._max_btn, self._close_btn):
+            self._window_controls.append(btn)
+            wrap.add_widget(btn)
+        self.add_widget(wrap)
+
+    def _is_window_control(self, widget) -> bool:
+        current = widget
+        while current is not None:
+            if current in self._window_controls:
+                return True
+            current = getattr(current, "parent", None)
+        return False
+
+    def _is_interactive_child(self, widget) -> bool:
+        # Anything that is a button/control should not start a window drag.
+        current = widget
+        while current is not None and current is not self:
+            if isinstance(current, ButtonBehavior):
+                return True
+            # KivyMD icon buttons are ButtonBehavior, but be safe.
+            if current.__class__.__name__ in {"MDIconButton", "MDSwitch", "MDTextField"}:
+                return True
+            current = getattr(current, "parent", None)
+        return False
+
+    def on_touch_down(self, touch):
+        if not self.collide_point(*touch.pos):
+            return super().on_touch_down(touch)
+
+        # Normal dispatch first so icon buttons get the event.
+        handled = super().on_touch_down(touch)
+        if handled:
+            return True
+
+        if sys.platform.startswith("win") and getattr(touch, "button", "left") == "left":
+            now = time.monotonic()
+            if now - self._last_title_click <= 0.40:
+                self._last_title_click = 0.0
+                self._drag_candidate = False
+                self.app.toggle_maximize_window()
+                return True
+            self._last_title_click = now
+            self._drag_candidate = True
+            self._drag_touch_pos = touch.pos
+            touch.grab(self)
+            return True
+        return False
+
+    def on_touch_move(self, touch):
+        if touch.grab_current is self and self._drag_candidate:
+            dx = touch.x - self._drag_touch_pos[0]
+            dy = touch.y - self._drag_touch_pos[1]
+            if (dx * dx + dy * dy) >= 16:  # 4px threshold
+                self._drag_candidate = False
+                try:
+                    touch.ungrab(self)
+                except Exception:
+                    pass
+                # Start native window drag (moves the actual Windows window).
+                platform_win.begin_native_drag()
+                return True
+        return super().on_touch_move(touch)
+
+    def on_touch_up(self, touch):
+        if touch.grab_current is self:
+            try:
+                touch.ungrab(self)
+            except Exception:
+                pass
+            self._drag_candidate = False
+            return True
+        self._drag_candidate = False
+        return super().on_touch_up(touch)
+
+    def refresh_window_controls(self) -> None:
+        if sys.platform.startswith("win") and hasattr(self, "_max_btn"):
+            self._max_btn.icon.icon = "window-restore" if platform_win.is_maximized() else "window-maximize"
+
+    def on_mouse_pos(self, window, pos) -> None:
+        if not sys.platform.startswith("win") or not self._window_controls:
+            return
+        for btn in self._window_controls:
+            btn.set_hover(btn.collide_point(*pos))
 
     def refresh(self) -> None:
         settings = self.app.state.settings
@@ -182,3 +345,4 @@ class Toolbar(MDBoxLayout):
         self.undo_button.icon_color = rgba(theme.TEXT_DIM if can_undo else theme.TEXT_MUTED, 0.65 if can_undo else 0.3)
         self.redo_button.icon_color = rgba(theme.TEXT_DIM if can_redo else theme.TEXT_MUTED, 0.65 if can_redo else 0.3)
         self.zoom_label.text = f"{round(self.app.state.viewport.scale / 48.0 * 100)}%"
+        self.refresh_window_controls()

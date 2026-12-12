@@ -1,8 +1,9 @@
-"""Allow ``python -m geometry_app``."""
+﻿"""Allow ``python -m geometry_app``."""
 
 from __future__ import annotations
 
 import os
+import sys
 
 os.environ.setdefault("KIVY_NO_ARGS", "1")
 
@@ -20,6 +21,8 @@ Config.set("graphics", "height", str(WINDOW_HEIGHT))
 Config.set("graphics", "resizable", "1")
 Config.set("graphics", "minimum_width", str(MIN_WINDOW_WIDTH))
 Config.set("graphics", "minimum_height", str(MIN_WINDOW_HEIGHT))
+if sys.platform.startswith("win"):
+    Config.set("graphics", "borderless", "1")
 
 from geometry_app.app import GeometryApp  # noqa: E402
 
