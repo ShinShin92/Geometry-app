@@ -58,8 +58,9 @@ class Viewport:
 
         self.scale = float(scale)
         self.center = center if center is not None else Vec2()
-        self.min_scale = 2.0
-        self.max_scale = 2000.0
+        # Sensible zoom limits for this app's pixel-per-unit scale.
+        self.min_scale = 4.0
+        self.max_scale = 4000.0
 
     # ------------------------------------------------------------------
     # Mapping

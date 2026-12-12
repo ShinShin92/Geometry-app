@@ -55,8 +55,9 @@ class GeometryRoot(FloatLayout):
 
     def on_touch_down(self, touch):
         # On Windows borderless mode, handle native edge resize before children.
-        if sys.platform.startswith("win") and getattr(touch, "button", "left") == "left":
-            if not platform_win.is_maximized():
+        if sys.platform.startswith("win"):
+            button = str(getattr(touch, "button", "") or "").lower()
+            if button == "left" and not platform_win.is_maximized():
                 local_x, local_y = self.to_widget(*touch.pos)
                 hit = platform_win.resize_hit_test(local_x, local_y, self.width, self.height, border=7)
                 if hit is not None:

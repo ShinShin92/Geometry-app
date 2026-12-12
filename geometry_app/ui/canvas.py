@@ -328,10 +328,27 @@ class GeometryCanvas(Widget):
     # ------------------------------------------------------------------
     @staticmethod
     def _button(touch) -> str:
-        return str(getattr(touch, "button", "left") or "left").lower()
+        # IMPORTANT: default must NOT be "left" — unknown buttons must never create geometry.
+        value = getattr(touch, "button", None)
+        if value is None:
+            # Some providers use 'profile' / mouse_pos events; treat unknown as unknown.
+            return "unknown"
+        return str(value).lower()
 
     def _is_scroll(self, touch) -> bool:
-        return bool(getattr(touch, "is_mouse_scrolling", False)) or self._button(touch) in ("scrollup", "scrolldown")
+        if bool(getattr(touch, "is_mouse_scrolling", False)):
+            return True
+        # Some backends encode wheel in profile but not button/is_mouse_scrolling.
+        profile = getattr(touch, "profile", []) or []
+        if any("scroll" in str(p).lower() or "wheel" in str(p).lower() for p in profile):
+            return True
+        return self._button(touch) in ("scrollup", "scrolldown", "scrollleft", "scrollright")
+
+    def _scroll_factor(self, touch) -> float:
+        button = self._button(touch)
+        if button in ("scrolldown", "scrollright"):
+            return 1.0 / 1.12
+        return 1.12
 
     def _update_hover(self, local_x: float, local_y: float) -> None:
         self.hover_valid = self.collide_point(*self.to_window(local_x, local_y))
@@ -345,28 +362,53 @@ class GeometryCanvas(Widget):
         self.hover_object = hits[0][0] if hits else None
         self.app.on_cursor(world)
 
+    def cancel_active_tool(self, notify: bool = False) -> bool:
+        """Cancel in-progress tool action without creating geometry."""
+        tool = self.active_tool
+        had_state = (
+            bool(getattr(tool, "first_pos", None))
+            or bool(getattr(tool, "points", None))
+            or bool(getattr(tool, "_last_world", None) and getattr(tool, "_pressed", False))
+        )
+        try:
+            tool.reset()
+        except Exception:
+            pass
+        if notify and had_state:
+            self.app.set_status_message("Tool action cancelled.")
+        self.request_redraw()
+        return had_state
+
     def on_touch_down(self, touch):
+        if not self.collide_point(*touch.pos):
+            return False
+
+        button = self._button(touch)
+        local = self.local_from_touch(touch)
+
+        # Mouse wheel / trackpad scroll: zoom toward cursor.
         if self._is_scroll(touch):
-            if not self.collide_point(*touch.pos):
-                return False
-            local = self.local_from_touch(touch)
-            factor = 1.18 if self._button(touch) == "scrollup" else 1.0 / 1.18
+            factor = self._scroll_factor(touch)
+            # zoom_at keeps the world point under the cursor stationary.
             self.viewport.zoom_at(factor, local, self.size)
             self._update_hover(*local)
             self.request_redraw()
             self.app.update_status()
             return True
 
-        if not self.collide_point(*touch.pos):
-            return False
-        button = self._button(touch)
-        local = self.local_from_touch(touch)
         self._update_hover(*local)
-        if button in ("right", "middle"):
+
+        # Middle-click always pans. Right-click cancels active tool / no-op (never creates).
+        if button == "middle":
             self._panning = True
             self._pan_last = (touch.x, touch.y)
             touch.grab(self)
             return True
+        if button == "right":
+            self.cancel_active_tool(notify=True)
+            return True
+
+        # Only left button can interact with tools.
         if button != "left":
             return False
 
@@ -385,6 +427,8 @@ class GeometryCanvas(Widget):
             if abs(dx) + abs(dy) > 0.0:
                 self.viewport.pan_pixels(dx, dy)
                 self._pan_last = (touch.x, touch.y)
+                # Keep hover/world cursor in sync while panning.
+                self._update_hover(*self.local_from_touch(touch))
                 self.request_redraw()
                 self.app.update_status()
             return True
@@ -392,6 +436,8 @@ class GeometryCanvas(Widget):
         self._update_hover(*local)
         if self._pressed:
             self.active_tool.on_drag(self.hover_world)
+            self.request_redraw()
+        elif self.active_tool.wants_hover:
             self.request_redraw()
         return True
 
