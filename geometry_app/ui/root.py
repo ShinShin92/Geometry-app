@@ -1,0 +1,58 @@
+"""Application shell layout."""
+
+from __future__ import annotations
+
+from kivy.metrics import dp
+from kivy.uix.floatlayout import FloatLayout
+from kivymd.uix.boxlayout import MDBoxLayout
+
+from geometry_app.ui.canvas import GeometryCanvas
+from geometry_app.ui.inspector import Inspector
+from geometry_app.ui.sidebar import Sidebar
+from geometry_app.ui.statusbar import StatusBar
+from geometry_app.ui.toolbar import Toolbar
+from geometry_app.ui.widgets import Toast
+
+
+class GeometryRoot(FloatLayout):
+    def __init__(self, app, **kwargs):
+        super().__init__(**kwargs)
+        self.app = app
+        self._toast = None
+
+        self.main = MDBoxLayout(orientation="vertical", size_hint=(1, 1))
+        self.toolbar = Toolbar(app)
+        self.body = MDBoxLayout(orientation="horizontal", size_hint=(1, 1))
+        self.sidebar = Sidebar(app)
+        self.canvas_widget = GeometryCanvas(app, size_hint=(1, 1))
+        self.inspector = Inspector(app)
+        self.status = StatusBar(app)
+
+        self.body.add_widget(self.sidebar)
+        self.body.add_widget(self.canvas_widget)
+        self.body.add_widget(self.inspector)
+        self.main.add_widget(self.toolbar)
+        self.main.add_widget(self.body)
+        self.main.add_widget(self.status)
+        self.add_widget(self.main)
+        self.apply_layout()
+
+    def apply_layout(self) -> None:
+        settings = self.app.state.settings
+        sidebar_visible = bool(settings.get("sidebar_visible", True))
+        inspector_visible = bool(settings.get("inspector_visible", True))
+        self.sidebar.width = self.sidebar.width_open if sidebar_visible else 0
+        self.sidebar.opacity = 1.0 if sidebar_visible else 0.0
+        self.sidebar.disabled = not sidebar_visible
+        self.inspector.width = self.inspector.width_open if inspector_visible else 0
+        self.inspector.opacity = 1.0 if inspector_visible else 0.0
+        self.inspector.disabled = not inspector_visible
+        self.toolbar.refresh()
+        self.canvas_widget.request_redraw()
+
+    def show_toast(self, text: str, error: bool = False) -> None:
+        if self._toast is not None:
+            self._toast.dismiss()
+        self._toast = Toast(text, error=error)
+        self._toast.pos_hint = {"center_x": 0.5, "y": 0.045}
+        self._toast.show(self)

@@ -1,0 +1,20 @@
+# Python
+__pycache__/
+*.py[cod]
+*.egg-info/
+.pytest_cache/
+.venv/
+
+# Kivy runtime files
+.kivy/
+
+# Local scenes and logs
+*.log
+scene.json
+scenes/
+
+# OS / editors
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/

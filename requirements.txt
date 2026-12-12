@@ -1,2 +1,2 @@
-kivymd>=2.0.0
-kivy>=2.3.0
+kivy==2.3.2
+kivymd==2.0.0
