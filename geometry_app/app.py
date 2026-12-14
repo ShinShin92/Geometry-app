@@ -78,12 +78,18 @@ class GeometryApp(MDApp):
     def on_start(self):
         Window.minimum_height = MIN_WINDOW_HEIGHT
         Window.minimum_width = MIN_WINDOW_WIDTH
-        # Safety: disable Kivy multitouch emulation (red touch dots) at runtime too.
+        # Providers are started *before* the main loop but *after* App.on_start,
+        # so the early Config.set() in main.py/__main__.py is the primary switch.
+        # Also force the flag once the event loop signals that its providers are
+        # running, which covers alternative launch paths (IDE, -m, tests).
         try:
-            from kivy.config import Config
-            Config.set("input", "mouse", "mouse,disable_multitouch")
+            from kivy.base import EventLoop
+
+            EventLoop.bind(on_start=self._on_event_loop_start)
         except Exception:
             pass
+        Clock.schedule_once(lambda _dt: self._disable_multitouch_emulation(), 0)
+        Clock.schedule_once(lambda _dt: self._disable_multitouch_emulation(), 0.1)
         if Window.width < MIN_WINDOW_WIDTH or Window.height < MIN_WINDOW_HEIGHT:
             Window.size = (max(WINDOW_WIDTH, MIN_WINDOW_WIDTH), max(WINDOW_HEIGHT, MIN_WINDOW_HEIGHT))
         Window.bind(on_key_down=self.on_key_down, on_key_up=self.on_key_up)
@@ -94,6 +100,10 @@ class GeometryApp(MDApp):
             # Apply Win32 styles after the SDL window exists so taskbar/min-max work.
             Clock.schedule_once(lambda _dt: platform_win.ensure_taskbar_styles(), 0)
             Clock.schedule_once(lambda _dt: platform_win.ensure_taskbar_styles(), 0.2)
+            # Bring the window to the foreground so the first click on a custom
+            # window control is not consumed by Windows' activation click.
+            Clock.schedule_once(lambda _dt: platform_win.focus_window(), 0)
+            Clock.schedule_once(lambda _dt: platform_win.focus_window(), 0.25)
         self.ui.canvas_widget.set_tool(self.state.active_tool)
         self.ui.sidebar.refresh()
         self.ui.status.hint_label.text = tool_hint(self.state.active_tool)
@@ -102,6 +112,33 @@ class GeometryApp(MDApp):
         self._relayout()
         Clock.schedule_once(lambda _dt: self._relayout(), 0.02)
         Clock.schedule_once(lambda _dt: self.ui.canvas_widget.request_redraw(), 0.1)
+
+    def _on_event_loop_start(self, *_args) -> None:
+        """Fires once Kivy's input providers exist and have been started."""
+        self._disable_multitouch_emulation()
+
+    def _disable_multitouch_emulation(self) -> None:
+        """Turn off Kivy's built-in multitouch emulation (red touch dots).
+
+        Middle/right mouse drags normally create a simulated touch whose red
+        circle stays on screen after release.  The provider flag is the exact
+        switch that draws it, so disabling it here is independent of whether
+        the launch entry point applied the config early enough.
+        """
+        try:
+            from kivy.base import EventLoop
+            from kivy.input.providers.mouse import MouseMotionEventProvider
+
+            for provider in getattr(EventLoop, "input_providers", []):
+                if isinstance(provider, MouseMotionEventProvider):
+                    provider.disable_multitouch = True
+                    for touch in list(provider.touches.values()):
+                        try:
+                            touch.clear_graphics(Window)
+                        except Exception:
+                            pass
+        except Exception:
+            pass
 
     def _relayout(self) -> None:
         """Force the initial layout; the first pre-loop trigger can be missed."""
@@ -117,6 +154,12 @@ class GeometryApp(MDApp):
             self.ui.toolbar.refresh_window_controls()
 
     def on_stop(self):
+        try:
+            from kivy.base import EventLoop
+
+            EventLoop.unbind(on_start=self._on_event_loop_start)
+        except Exception:
+            pass
         try:
             Window.unbind(on_key_down=self.on_key_down, on_key_up=self.on_key_up)
             Window.unbind(mouse_pos=self.ui.canvas_widget.on_mouse_pos)
@@ -156,9 +199,12 @@ class GeometryApp(MDApp):
 
     def close_window(self) -> None:
         if platform_win.is_windows():
-            platform_win.close_window()
-        else:
-            self.stop()
+            if platform_win.close_window():
+                # Posting SC_CLOSE normally makes SDL quit the loop; keep a
+                # fallback so a custom/borderless window can never stay alive.
+                Clock.schedule_once(lambda _dt: self.stop(), 0.6)
+                return
+        self.stop()
 
     # ------------------------------------------------------------------
     # Tools and settings
@@ -186,7 +232,7 @@ class GeometryApp(MDApp):
 
     def set_setting(self, key: str, value) -> None:
         self.state.settings[key] = value
-        if key in ("sidebar_visible", "inspector_visible"):
+        if key == "sidebar_visible":
             self.ui.apply_layout()
         else:
             self.ui.canvas_widget.request_redraw()
@@ -201,9 +247,6 @@ class GeometryApp(MDApp):
 
     def toggle_sidebar(self) -> None:
         self.toggle_setting("sidebar_visible")
-
-    def toggle_inspector(self) -> None:
-        self.toggle_setting("inspector_visible")
 
     # ------------------------------------------------------------------
     # View controls
@@ -290,12 +333,12 @@ class GeometryApp(MDApp):
 
     def refresh_after_change(self) -> None:
         self.ui.canvas_widget.request_redraw()
-        self.ui.inspector.refresh_selection()
         self.ui.sidebar.refresh()
         self.ui.toolbar.refresh()
 
     def selection_changed(self) -> None:
-        self.ui.inspector.refresh_selection()
+        # The Inspector was removed; keep the status-bar selection count fresh.
+        self.update_status()
 
     def delete_selection(self) -> None:
         if not self.state.selection:
@@ -395,12 +438,10 @@ class GeometryApp(MDApp):
         if not text:
             return
         self.state.add_agent_message("user", text)
-        self.ui.inspector.add_chat_message("user", text)
         if text.lower() in ("help", "?"):
             self.show_help()
             reply = "Opened the local command reference."
             self.state.add_agent_message("agent", reply)
-            self.ui.inspector.add_chat_message("agent", reply)
             self.set_status_message(reply)
             return
 
@@ -413,7 +454,6 @@ class GeometryApp(MDApp):
             self.refresh_after_change()
         role = "agent" if response.ok else "error"
         self.state.add_agent_message(role, response.message)
-        self.ui.inspector.add_chat_message(role, response.message)
         if response.ok:
             first = response.message.strip().splitlines()[0] if response.message.strip() else "Done."
             self.set_status_message(first)
@@ -429,7 +469,6 @@ class GeometryApp(MDApp):
             "agent",
             "Chat cleared. The geometry engine is unchanged. Type  help  for commands.",
         )
-        self.ui.inspector.refresh_chat()
         self.set_status_message("Agent conversation cleared.")
 
     # ------------------------------------------------------------------

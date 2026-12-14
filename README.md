@@ -24,8 +24,8 @@ JavaScript, Electron, Qt or Tkinter is used anywhere in the application.
   commands are applied atomically and rolled back on error.
 - **UTF-8 scene files** that preserve Persian and English object names
   (`ensure_ascii=False`), with open/save dialogs and JSON validation.
-- **Undo/redo history**, object inspector, live measurements, customizable
-  display settings and collapsible side panels.
+- **Undo/redo history**, live measurements, customizable display settings and a
+  collapsible tool sidebar.
 
 ## Requirements
 
@@ -209,7 +209,6 @@ geometry_app/
     canvas.py               Workspace rendering and mouse routing
     toolbar.py              Top command bar
     sidebar.py              Collapsible tool/settings sidebar
-    inspector.py            Properties and local-agent chat
     statusbar.py            Cursor, counts, zoom and messages
     dialogs.py              Help, file, transform and clear dialogs
     root.py                 Shell layout and panel visibility

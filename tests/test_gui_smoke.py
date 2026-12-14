@@ -57,7 +57,9 @@ class FakeTouch:
 
 def touch_for(canvas, world):
     local = canvas.viewport.world_to_screen(Vec2(*world), canvas.size)
-    window = canvas.to_window(*local)
+    # ``Widget.to_window`` is identity for normal (absolute-coordinate) widgets,
+    # so add the canvas origin explicitly to get window coordinates.
+    window = (canvas.x + local[0], canvas.y + local[1])
     return FakeTouch(*window)
 
 
@@ -72,6 +74,28 @@ def run_checks(_dt):
         canvas = app.ui.canvas_widget
         result["canvas_size"] = tuple(round(v) for v in canvas.size)
         assert canvas.width > 500 and canvas.height > 400, result["canvas_size"]
+
+        # The Inspector must be gone from the real widget tree, not just hidden.
+        assert not hasattr(app.ui, "inspector"), "Inspector widget still exists"
+        assert not hasattr(app.ui.toolbar, "inspector_button"), "Inspector toggle still exists"
+        result["inspector_removed"] = True
+
+        # The three custom window controls must exist on Windows.
+        controls = getattr(app.ui.toolbar, "_window_controls", [])
+        if os.name == "nt":
+            assert len(controls) == 3, controls
+        result["window_controls"] = len(controls)
+
+        # Middle/right drags must never create Kivy's red multitouch dot.
+        from kivy.base import EventLoop
+        from kivy.input.providers.mouse import MouseMotionEventProvider
+
+        mouse_providers = [
+            p for p in EventLoop.input_providers if isinstance(p, MouseMotionEventProvider)
+        ]
+        assert mouse_providers, "no mouse provider running"
+        assert all(p.disable_multitouch for p in mouse_providers), "multitouch emulation is on"
+        result["multitouch_disabled"] = True
 
         app.agent_submit("point A 2 2; point B 6 2; segment A B; circle A 1.5")
         result["objects"] = sorted(o.name for o in app.state.document.all())

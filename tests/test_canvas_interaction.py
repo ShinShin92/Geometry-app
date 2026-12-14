@@ -135,7 +135,10 @@ class FakeCanvas:
         return self.app.state.document
 
     def to_widget(self, x, y, relative=False):
-        return (x - self.x, y - self.y)
+        # Matches Kivy 2.3: translation is opt-in via ``relative=True``.
+        if relative:
+            return (x - self.x, y - self.y)
+        return (x, y)
 
     def to_window(self, x, y, relative=False):
         return (x + self.x, y + self.y)

@@ -39,7 +39,6 @@ def test_gui_modules_import():
         "geometry_app.ui.canvas",
         "geometry_app.ui.toolbar",
         "geometry_app.ui.sidebar",
-        "geometry_app.ui.inspector",
         "geometry_app.ui.statusbar",
         "geometry_app.ui.dialogs",
         "geometry_app.ui.root",

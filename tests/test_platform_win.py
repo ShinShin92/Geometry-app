@@ -46,6 +46,7 @@ def test_public_api_exists():
         "restore_window",
         "toggle_maximize_restore",
         "close_window",
+        "focus_window",
         "begin_native_drag",
         "begin_native_resize",
         "ensure_taskbar_styles",
@@ -65,3 +66,4 @@ def test_window_controls_return_bool():
         assert platform_win.restore_window() is False
         assert platform_win.toggle_maximize_restore() is False
         assert platform_win.close_window() is False
+        assert platform_win.focus_window() is False

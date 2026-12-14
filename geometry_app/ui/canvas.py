@@ -91,7 +91,9 @@ class GeometryCanvas(Widget):
     # Coordinates
     # ------------------------------------------------------------------
     def local_from_touch(self, touch) -> tuple[float, float]:
-        return self.to_widget(touch.x, touch.y)
+        # ``to_widget`` only translates when ``relative=True`` in Kivy 2.3.
+        # ``touch.pos`` is in window coordinates, so ask for widget-local ones.
+        return self.to_widget(touch.x, touch.y, relative=True)
 
     def world_from_local(self, x: float, y: float) -> Vec2:
         return self.viewport.screen_to_world(x, y, self.size)
@@ -351,7 +353,7 @@ class GeometryCanvas(Widget):
         return 1.12
 
     def _update_hover(self, local_x: float, local_y: float) -> None:
-        self.hover_valid = self.collide_point(*self.to_window(local_x, local_y))
+        self.hover_valid = 0.0 <= local_x <= self.width and 0.0 <= local_y <= self.height
         if not self.hover_valid:
             self.hover_object = None
             return
@@ -459,7 +461,7 @@ class GeometryCanvas(Widget):
     def on_mouse_pos(self, window, position) -> None:
         if self.width <= 1 or self.height <= 1:
             return
-        local = self.to_widget(*position)
+        local = self.to_widget(*position, relative=True)
         inside = self.collide_point(*position)
         if inside:
             self._update_hover(*local)

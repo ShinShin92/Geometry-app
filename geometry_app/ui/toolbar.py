@@ -139,14 +139,7 @@ class Toolbar(MDBoxLayout):
             size=34,
             font_size=19,
         )
-        self.inspector_button = icon_button(
-            "dock-right",
-            lambda: app.toggle_setting("inspector_visible"),
-            size=34,
-            font_size=19,
-        )
         self.add_widget(self.sidebar_button)
-        self.add_widget(self.inspector_button)
         self.add_widget(icon_button("help-circle-outline", app.show_help, size=34, font_size=19))
         self.add_widget(self._gap(dp(8)))
         self._build_window_controls()
@@ -274,8 +267,10 @@ class Toolbar(MDBoxLayout):
             return super().on_touch_down(touch)
 
         # Handle custom window controls explicitly (reliable; avoids drag interception).
+        # ``touch.pos`` is in window coordinates (Kivy never rewrites it during
+        # dispatch), which is exactly what ``control_at_window`` expects.
         if sys.platform.startswith("win") and getattr(touch, "button", "left") == "left":
-            control = self._window_control_at(touch.pos)
+            control = self.control_at_window(touch.pos)
             if control is not None:
                 control.dispatch("on_release")
                 return True
@@ -299,29 +294,23 @@ class Toolbar(MDBoxLayout):
             return True
         return False
 
-    def _window_control_at(self, pos):
-        # Touch coords may be in window space here; be tolerant.
-        candidates = [tuple(pos)]
-        try:
-            # Also try converting as if local coords were passed.
-            candidates.append(tuple(self.to_window(*pos)))
-        except Exception:
-            pass
+    def control_at_window(self, window_pos):
+        """Return the window-control button under a *window* coordinate, or None.
+
+        Window coordinates are converted per-button with ``to_widget`` so the
+        result is correct regardless of how deeply the title bar is nested.
+        """
         for btn in self._window_controls:
-            for p in candidates:
-                try:
-                    if btn.collide_point(*p):
-                        return btn
-                except Exception:
-                    continue
-            # Fallback: compare in button-local space.
             try:
-                local = btn.to_widget(*pos)
-                if 0 <= local[0] <= btn.width and 0 <= local[1] <= btn.height:
-                    return btn
+                local_x, local_y = btn.to_widget(*window_pos, relative=True)
             except Exception:
-                pass
+                continue
+            if 0 <= local_x <= btn.width and 0 <= local_y <= btn.height:
+                return btn
         return None
+
+    def is_window_control_area(self, window_pos) -> bool:
+        return self.control_at_window(window_pos) is not None
 
     def on_touch_move(self, touch):
         if touch.grab_current is self and self._drag_candidate:
@@ -357,7 +346,12 @@ class Toolbar(MDBoxLayout):
         if not sys.platform.startswith("win") or not self._window_controls:
             return
         for btn in self._window_controls:
-            btn.set_hover(btn.collide_point(*pos))
+            try:
+                local_x, local_y = btn.to_widget(*pos, relative=True)
+                hovered = 0 <= local_x <= btn.width and 0 <= local_y <= btn.height
+            except Exception:
+                hovered = False
+            btn.set_hover(hovered)
 
     def refresh(self) -> None:
         settings = self.app.state.settings
@@ -367,7 +361,6 @@ class Toolbar(MDBoxLayout):
             self.snap_button: settings.get("snap_grid", True),
             self.labels_button: settings.get("show_labels", True),
             self.sidebar_button: settings.get("sidebar_visible", True),
-            self.inspector_button: settings.get("inspector_visible", True),
         }
         for button, active in states.items():
             button.icon_color = rgba(theme.ACCENT_BRIGHT if active else theme.TEXT_MUTED)

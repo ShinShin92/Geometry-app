@@ -62,6 +62,10 @@ if IS_WINDOWS:
     SWP_NOSIZE = 0x0001
     SWP_NOZORDER = 0x0004
     SWP_FRAMECHANGED = 0x0020
+    SWP_SHOWWINDOW = 0x0040
+
+    HWND_TOPMOST = -1
+    HWND_NOTOPMOST = -2
 
     try:
         LONG_PTR = wintypes.LPARAM
@@ -193,6 +197,33 @@ def close_window() -> bool:
         return False
     try:
         return bool(_user32.PostMessageW(hwnd, WM_SYSCOMMAND, SC_CLOSE, 0))
+    except Exception:
+        return False
+
+
+def focus_window() -> bool:
+    """Bring the real window to the foreground so the first click lands.
+
+    Windows may otherwise consume the first click on an inactive window as an
+    activation click, which made the custom title-bar buttons feel dead.
+    """
+    if not IS_WINDOWS:
+        return False
+    hwnd = _get_hwnd()
+    if not hwnd:
+        return False
+    try:
+        if _user32.IsIconic(hwnd):
+            _user32.ShowWindow(hwnd, SW_RESTORE)
+        flags = SWP_NOMOVE | SWP_NOSIZE | SWP_SHOWWINDOW
+        _user32.SetWindowPos(hwnd, HWND_TOPMOST, 0, 0, 0, 0, flags)
+        _user32.SetForegroundWindow(hwnd)
+        _user32.SetWindowPos(hwnd, HWND_NOTOPMOST, 0, 0, 0, 0, flags)
+        try:
+            _user32.SetFocus(hwnd)
+        except Exception:
+            pass
+        return True
     except Exception:
         return False
 

@@ -1,4 +1,4 @@
-"""Application state shared by the canvas, tools, inspector and agent."""
+"""Application state shared by the canvas, tools and agent."""
 
 from __future__ import annotations
 
@@ -37,7 +37,6 @@ class AppState:
             "snap_step": DEFAULT_SNAP_STEP,
             "show_labels": True,
             "sidebar_visible": True,
-            "inspector_visible": True,
         }
         self.measurements: list[MeasurementAnnotation] = []
         self.cursor_world = Vec2()
